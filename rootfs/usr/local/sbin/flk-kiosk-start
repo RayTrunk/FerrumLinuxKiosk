@@ -2,7 +2,8 @@
 # FLK – Starts Cog (WPE WebKit) in either MODE=drm or MODE=wayland-osk
 set -euo pipefail
 
-CONF="/etc/flk/flk.conf"
+CONF="${FLK_CONF:-/etc/flk/flk.conf}"
+DRM_DIR="${FLK_DRM_DIR:-/sys/class/drm}"
 if [[ -f "${CONF}" ]]; then
   # shellcheck source=/dev/null
   source "${CONF}"
@@ -13,7 +14,20 @@ PLAYER_URL="${PLAYER_URL:-https://player.example.invalid/}"
 FALLBACK_URL="file:///usr/share/flk/fallback/index.html"
 DEBUG_INSPECTOR="${DEBUG_INSPECTOR:-false}"
 DEBUG_INSPECTOR_PORT="${DEBUG_INSPECTOR_PORT:-12345}"
-EXTRA_COG_ARGS="${EXTRA_COG_ARGS:-}"
+DISPLAY_RESOLUTION="${DISPLAY_RESOLUTION:-}"
+DISPLAY_ROTATION="${DISPLAY_ROTATION:-0}" # clockwise degrees
+read -ra EXTRA_ARGS <<< "${EXTRA_COG_ARGS:-}"
+
+OUTPUT=""
+OUTPUT_MODES=""
+for connector in "${DRM_DIR}"/card*-*; do
+  if [[ "$(cat "${connector}/status" 2>/dev/null)" == "connected" ]]; then
+    OUTPUT="${connector##*/}"
+    OUTPUT="${OUTPUT#card*-}"
+    OUTPUT_MODES="$(cat "${connector}/modes")"
+    break
+  fi
+done
 
 if [[ "${DEBUG_INSPECTOR}" == "true" ]]; then
   export WEBKIT_INSPECTOR_SERVER="0.0.0.0:${DEBUG_INSPECTOR_PORT}"
@@ -45,9 +59,25 @@ locking=false
 [input-method]
 path=/usr/libexec/weston-keyboard
 EOF
-  exec /usr/bin/weston --config="${WESTON_INI}" --shell=kiosk-shell.so -- \
-    /usr/bin/cog --platform=wl ${EXTRA_COG_ARGS} "${TARGET_URL}"
+  if [[ -n "${OUTPUT}" ]]; then
+    {
+      printf '\n[output]\nname=%s\n' "${OUTPUT}"
+      if [[ -n "${DISPLAY_RESOLUTION}" ]]; then echo "mode=${DISPLAY_RESOLUTION}"; fi
+      if [[ "${DISPLAY_ROTATION}" != "0" ]]; then echo "transform=rotate-${DISPLAY_ROTATION}"; fi
+    } >> "${WESTON_INI}"
+  fi
+  exec weston --config="${WESTON_INI}" --shell=kiosk-shell.so -- \
+    "$(command -v cog)" --platform=wl "${EXTRA_ARGS[@]}" "${TARGET_URL}"
 else
   echo "[flk-kiosk-start] Starting Cog directly on DRM/KMS..."
-  exec /usr/bin/cog --platform=drm ${EXTRA_COG_ARGS} "${TARGET_URL}"
+  COG_ARGS=(--platform=drm)
+  if [[ "${DISPLAY_ROTATION}" != "0" ]]; then
+    # Cog counts counter-clockwise quarter turns and only the gles renderer can rotate.
+    COG_ARGS+=("--platform-params=renderer=gles,rotation=$(((360 - DISPLAY_ROTATION) / 90))")
+  fi
+  # Cog selects modes by name, without the refresh rate, and needs one the display offers.
+  if grep -qxF "${DISPLAY_RESOLUTION%@*}" <<< "${OUTPUT_MODES}"; then
+    export COG_PLATFORM_DRM_VIDEO_MODE="${DISPLAY_RESOLUTION%@*}"
+  fi
+  exec cog "${COG_ARGS[@]}" "${EXTRA_ARGS[@]}" "${TARGET_URL}"
 fi

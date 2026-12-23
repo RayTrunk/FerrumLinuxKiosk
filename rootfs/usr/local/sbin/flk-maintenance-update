@@ -2,60 +2,43 @@
 # FLK – Nightly security-only maintenance update (safe for Read-Only RootFS + optional daily reboot)
 set -euo pipefail
 
-CONF="/etc/flk/flk.conf"
+CONF="${FLK_CONF:-/etc/flk/flk.conf}"
+STATE_DIR="${FLK_STATE_DIR:-/data/state}"
+RUN_DIR="${FLK_RUN_DIR:-/run}"
+export FLK_DPKG_STATUS="${FLK_DPKG_STATUS:-/var/lib/dpkg/status}"
+export FLK_CHANGED_FLAG="${RUN_DIR}/flk-packages-changed"
+
 if [[ -f "${CONF}" ]]; then
   # shellcheck source=/dev/null
   source "${CONF}"
 fi
 
-DAILY_REBOOT="${DAILY_REBOOT:-true}"
-LOCK_FILE="/run/flk-maintenance.lock"
-exec 9>"${LOCK_FILE}"
+exec 9>"${RUN_DIR}/flk-maintenance.lock"
 flock -n 9 || { echo "[flk-maintenance] Already running."; exit 0; }
 
-RO_MOUNT="$(awk '$2 == "/" {print $4}' /proc/mounts | head -n1)"
-IS_OVERLAY=0
-if awk '$2 == "/" {print $3}' /proc/mounts | grep -qx "overlay"; then
-  IS_OVERLAY=1
-fi
+echo "[flk-maintenance] Running security-only unattended-upgrades..."
+RESULT=0
+# apt-get update reports unreachable mirrors as success unless Error-Mode is set.
+# shellcheck disable=SC2016
+flk-root-exec bash -c '
+  set -e
+  before="$(sha256sum "${FLK_DPKG_STATUS}")"
+  apt-get -o APT::Update::Error-Mode=any update
+  result=0
+  unattended-upgrade -v || result=$?
+  [[ "$(sha256sum "${FLK_DPKG_STATUS}")" == "${before}" ]] || touch "${FLK_CHANGED_FLAG}"
+  exit "${result}"
+' || RESULT=1
 
-remount_rw() {
-  if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
-    mount -o remount,rw /media/root-ro
-  else
-    mount -o remount,rw / || true
-  fi
-}
-
-remount_ro() {
-  sync || true
-  if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
-    mount -o remount,ro /media/root-ro || true
-  else
-    mount -o remount,ro / || true
-  fi
-}
-
-trap remount_ro EXIT
-
-echo "[flk-maintenance] Running nightly security-only unattended-upgrades..."
-remount_rw
-
-if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
-  echo "[flk-maintenance] Updating underlying RO root via chroot /media/root-ro..."
-  mount --bind /dev /media/root-ro/dev || true
-  mount --bind /proc /media/root-ro/proc || true
-  mount --bind /sys /media/root-ro/sys || true
-  chroot /media/root-ro /usr/bin/unattended-upgrade -d || true
-  umount /media/root-ro/sys /media/root-ro/proc /media/root-ro/dev || true
+if [[ "${RESULT}" -eq 0 ]]; then
+  date -u +"%Y-%m-%dT%H:%M:%SZ" > "${STATE_DIR}/last-update.txt"
 else
-  /usr/bin/unattended-upgrade -d || true
+  echo "[flk-maintenance] Update failed, last-update.txt keeps the last successful run." >&2
 fi
 
-remount_ro
-date -u +"%Y-%m-%dT%H:%M:%SZ" > /data/state/last-update.txt
-
-if [[ "${DAILY_REBOOT}" == "true" ]] || [[ -f /var/run/reboot-required ]]; then
-  echo "[flk-maintenance] Reboot scheduled after maintenance window."
+# The overlay must not keep running on a changed lower layer, so new packages always need a reboot.
+if [[ "${DAILY_REBOOT:-true}" == "true" || -f "${FLK_CHANGED_FLAG}" || -f "${RUN_DIR}/reboot-required" ]]; then
+  echo "[flk-maintenance] Rebooting."
   systemctl reboot
 fi
+exit "${RESULT}"

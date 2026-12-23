@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# FLK – Runs a command against the persistent root filesystem, also while the RAM overlay is active.
+set -euo pipefail
+
+if [[ "$(findmnt -no FSTYPE /)" != "overlay" ]]; then
+  exec "$@"
+fi
+
+ROOT="/media/root-ro"
+MOUNTED=()
+
+cleanup() {
+  local i
+  for ((i = ${#MOUNTED[@]} - 1; i >= 0; i--)); do
+    umount "${MOUNTED[i]}" || umount -l "${MOUNTED[i]}" || true
+  done
+  sync
+  mount -o remount,ro "${ROOT}" || echo "[flk-root-exec] ${ROOT} stays writable until the next reboot." >&2
+}
+trap cleanup EXIT
+
+bind() {
+  mount --bind "$1" "${ROOT}$1"
+  MOUNTED+=("${ROOT}$1")
+}
+
+mount -o remount,rw "${ROOT}"
+for dir in /dev /dev/pts /proc /sys /run; do
+  bind "${dir}"
+done
+if mountpoint -q /boot/efi; then
+  bind /boot/efi
+fi
+# NetworkManager writes resolv.conf to the overlay only. A symlink resolves through /run.
+if [[ -f /etc/resolv.conf && ! -L "${ROOT}/etc/resolv.conf" ]]; then
+  touch "${ROOT}/etc/resolv.conf"
+  bind /etc/resolv.conf
+fi
+
+chroot "${ROOT}" "$@"

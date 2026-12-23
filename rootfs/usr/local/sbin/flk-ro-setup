@@ -3,45 +3,66 @@
 set -euo pipefail
 
 ACTION="${1:---status}"
-HOOK_CONF="/etc/flk/ro-enabled"
+FLAG="/etc/flk/ro-enabled"
+HOOK="/etc/initramfs-tools/scripts/init-bottom/flk-overlay"
+MODULES="/etc/initramfs-tools/modules"
+
+overlay_active() {
+  [[ "$(findmnt -no FSTYPE /)" == "overlay" ]]
+}
+
+# With the overlay active, changes to / would be gone after the reboot that is meant to apply them.
+if [[ "${ACTION}" == "--enable" || "${ACTION}" == "--disable" ]] && overlay_active; then
+  exec flk-root-exec "$0" "${ACTION}"
+fi
 
 case "${ACTION}" in
   --enable)
-    touch "${HOOK_CONF}"
-    cat > /etc/initramfs-tools/scripts/init-bottom/flk-overlay <<'EOF'
+    touch "${FLAG}"
+    grep -qx overlay "${MODULES}" || echo overlay >> "${MODULES}"
+    cat > "${HOOK}" <<'EOS'
 #!/bin/sh
-PREREQ=""
-prereqs() { echo "$PREREQ"; }
 case "$1" in
-  prereqs) prereqs; exit 0 ;;
+  prereqs) echo ""; exit 0 ;;
 esac
 
-if [ ! -f "${rootmnt}/etc/flk/ro-enabled" ]; then
-  exit 0
-fi
+[ -f "${rootmnt}/etc/flk/ro-enabled" ] || exit 0
 
-mkdir -p /run/flk-ro /run/flk-rw
-mount --move "${rootmnt}" /run/flk-ro
-mount -t tmpfs -o mode=0755,size=25% tmpfs /run/flk-rw
-mkdir -p /run/flk-rw/upper /run/flk-rw/work
-mount -t overlay overlay \
-  -o lowerdir=/run/flk-ro,upperdir=/run/flk-rw/upper,workdir=/run/flk-rw/work \
-  "${rootmnt}"
-mkdir -p "${rootmnt}/media/root-ro"
-mount --move /run/flk-ro "${rootmnt}/media/root-ro"
-mount -o remount,ro "${rootmnt}/media/root-ro" || true
-EOF
-    chmod +x /etc/initramfs-tools/scripts/init-bottom/flk-overlay
+ro=/run/flk-ro
+rw=/run/flk-rw
+new=/run/flk-new
+
+fail() {
+  echo "flk-overlay: $1 failed, booting without overlay"
+  umount "$new" 2>/dev/null
+  umount "$rw" 2>/dev/null
+  exit 0
+}
+
+mkdir -p "$ro" "$rw" "$new"
+modprobe -q overlay
+mount -t tmpfs -o mode=0755,size=25% tmpfs "$rw" || fail "tmpfs"
+mkdir -p "$rw/upper" "$rw/work"
+mount -t overlay -o "lowerdir=${rootmnt},upperdir=$rw/upper,workdir=$rw/work" overlay "$new" || fail "overlay"
+mkdir -p "$new/media/root-ro" || fail "mount point"
+
+# systemd-remount-fs must not apply the ext4 options of / to the overlay.
+sed 's|^\([^#[:space:]]\{1,\}[[:space:]]\{1,\}/[[:space:]]\)|#\1|' "${rootmnt}/etc/fstab" > "$new/etc/fstab"
+
+mount -o move "${rootmnt}" "$new/media/root-ro" || fail "move"
+mount -o move "$new" "${rootmnt}"
+EOS
+    chmod +x "${HOOK}"
     update-initramfs -u
     echo "[flk-ro-setup] Read-Only OverlayFS enabled (takes effect on next reboot)."
     ;;
   --disable)
-    rm -f "${HOOK_CONF}" /etc/initramfs-tools/scripts/init-bottom/flk-overlay
+    rm -f "${FLAG}" "${HOOK}"
     update-initramfs -u
     echo "[flk-ro-setup] Read-Only OverlayFS disabled (takes effect on next reboot)."
     ;;
   --status)
-    if awk '$2 == "/" {print $3}' /proc/mounts | grep -qx "overlay"; then
+    if overlay_active; then
       echo "overlay-ro: active"
     else
       echo "overlay-ro: inactive"
