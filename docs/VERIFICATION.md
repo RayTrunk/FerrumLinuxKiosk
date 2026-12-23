@@ -33,7 +33,7 @@
 - [ ] Emergency reset with a USB stick holding an empty `flk-reclaim.flag` file cleanly resets pairing and certificates
 
 ## VM test status (2026-12-23)
-Tested in QEMU with Debian 13.7, one VM each with UEFI and BIOS: installation from the USB stick without input, overlay and its fallback, update run without pending packages, remote management through API and broker (without TLS), rotation in both modes (`drm` with a VirGL GPU).
+Tested in QEMU with Debian 13.7, one VM each with UEFI and BIOS: installation from the USB stick without input, overlay and its fallback, update run without pending packages, remote management through API and broker (with TLS and Docker Compose), rotation in both modes (`drm` with a VirGL GPU).
 
 Still open because it needs real hardware: hardware decoding, HDMI audio, switching the display off through DDC/CI or CEC, hardware watchdog, power loss, USB emergency reset.
 

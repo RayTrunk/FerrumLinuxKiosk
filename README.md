@@ -44,7 +44,7 @@ ferrum-linux-kiosk/
 │   ├── docker-compose.yml            # Mosquitto (TLS + ACL) + FastAPI management API
 │   ├── mosquitto/config/             # Broker configuration & multi-tenant ACL example
 │   └── api/                          # FastAPI REST <-> MQTT bridge
-├── tests/                            # pytest: agent, API, shell scripts
+├── tests/                            # pytest: agent, API, shell scripts; QEMU test scripts
 └── docs/
     └── VERIFICATION.md               # Hardware acceptance & BIOS checklist
 ```
@@ -76,7 +76,8 @@ sudo ./installer/install.sh --no-ro
 ```bash
 cd server
 cp mosquitto/config/acl.example mosquitto/config/acl
-# Put the TLS certificates into mosquitto/config/certs/ and create the password file:
+# Put the TLS certificates into mosquitto/config/certs/ (your own CA needs keyUsage=keyCertSign,
+# otherwise Python 3.13 on the box rejects it) and create the password file:
 # mosquitto_passwd -c mosquitto/config/passwd flk-server
 # mosquitto_passwd mosquitto/config/passwd FLK-A1B2C3
 # Required by the API, docker compose does not start without them:
@@ -93,6 +94,17 @@ The API speaks unencrypted HTTP on port 8080. Put a reverse proxy with TLS in fr
 ```bash
 sudo apt install -y python3-pytest python3-paho-mqtt python3-psutil python3-fastapi python3-httpx shellcheck
 python3 -m pytest tests
+```
+
+### 5. Try it in QEMU on Windows
+Needs PowerShell 7.3, QEMU for Windows and, for the test server, Docker in WSL Debian:
+```powershell
+.\tests\vm.ps1 install     # once, needs the ISO from step 1
+.\tests\vm.ps1 run
+.\tests\box.ps1 server     # second terminal, stays open
+.\tests\box.ps1 connect    # third terminal, once
+.\tests\box.ps1 status
+.\tests\box.ps1 config @{ rotation = 90 }
 ```
 
 ## Changing the read-only system
