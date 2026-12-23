@@ -42,8 +42,11 @@ def write_shell_conf(updates: dict[str, str], path: Path = FLK_CONF_PATH) -> Non
     current.update(updates)
     lines = ["# Managed by flk-agent – persistent at /data/config/flk.conf"]
     for key, val in current.items():
-        escaped = str(val).replace('"', '\\"')
-        lines.append(f'{key}="{escaped}"')
+        text = str(val)
+        if not text.isprintable():
+            raise ValueError(f"{key} contains control characters")
+        # The file is sourced by root shell scripts, so values must be inert there.
+        lines.append(f"{key}={shlex.quote(text)}")
     target = path.resolve() if path.is_symlink() else path
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".tmp")

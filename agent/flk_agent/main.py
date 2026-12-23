@@ -4,14 +4,17 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import paho.mqtt.client as mqtt
 
@@ -25,7 +28,7 @@ from .config import (
     save_desired_cache,
     write_shell_conf,
 )
-from .display import apply_display_power, is_in_dark_window
+from .display import apply_display_power, is_in_dark_window, parse_hhmm
 from .health import collect_state
 
 logging.basicConfig(
@@ -39,6 +42,56 @@ CA_FILE = CERT_DIR / "ca.crt"
 CLIENT_CERT = CERT_DIR / "client.crt"
 CLIENT_KEY = CERT_DIR / "client.key"
 TOKEN_FILE = CERT_DIR / "mqtt-token.txt"
+
+CONF_KEYS = {
+    "mode": "MODE",
+    "player_url": "PLAYER_URL",
+    "resolution": "DISPLAY_RESOLUTION",
+    "rotation": "DISPLAY_ROTATION",
+    "display_power": "DISPLAY_POWER",
+    "debug_inspector": "DEBUG_INSPECTOR",
+}
+RESTART_KEYS = {"MODE", "PLAYER_URL", "DISPLAY_RESOLUTION", "DISPLAY_ROTATION", "DEBUG_INSPECTOR"}
+RESOLUTION_RE = re.compile(r"\d{3,5}x\d{3,5}(@\d{2,3})?")
+
+
+def _is_player_url(value: Any) -> bool:
+    if not isinstance(value, str) or not value.isprintable() or " " in value:
+        return False
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+def _is_schedule(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    times = (value.get("dark_start"), value.get("dark_end"))
+    if not all(isinstance(t, str) and parse_hhmm(t) for t in times):
+        return False
+    days = value.get("days")
+    return days is None or (isinstance(days, list) and all(type(d) is int and 0 <= d <= 6 for d in days))
+
+
+VALIDATORS = {
+    "mode": lambda v: isinstance(v, str) and v in ALLOWED_MODES,
+    "player_url": _is_player_url,
+    "resolution": lambda v: isinstance(v, str) and RESOLUTION_RE.fullmatch(v) is not None,
+    "rotation": lambda v: type(v) is int and v in ALLOWED_ROTATIONS,
+    "display_power": lambda v: isinstance(v, str) and v in ALLOWED_DISPLAY_POWER,
+    "schedule": _is_schedule,
+    "debug_inspector": lambda v: isinstance(v, bool),
+}
+
+
+def validate_config(payload: dict[str, Any]) -> dict[str, Any]:
+    return {key: val for key, val in payload.items() if key in VALIDATORS and VALIDATORS[key](val)}
+
+
+def _conf_value(value: Any) -> str:
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def sd_notify(message: str) -> None:
@@ -64,81 +117,75 @@ class FlkAgent:
         self.device_id = self.identity["device_id"]
         self.tenant_id = self.conf.get("TENANT_ID", "default")
         self.topic_base = f"flk/{self.tenant_id}/{self.device_id}"
-        self.current_display_power = "on"
+        self.current_display_power = "unknown"
+        self.configured_power: str | None = None
+        self.manual_power: str | None = None
+        self.power_lock = threading.Lock()
         self.client: mqtt.Client | None = None
 
     def apply_config(self, payload: dict[str, Any]) -> list[str]:
-        """Validate and apply desired config safely. Returns list of changed keys."""
-        updates: dict[str, str] = {}
-        restart_kiosk = False
+        """Apply the valid parts of a desired config. Returns the changed keys."""
+        valid = validate_config(payload)
+        rejected = sorted(set(payload) - set(valid))
+        if rejected:
+            log.warning("Ignoring invalid config fields: %s", rejected)
 
-        mode = payload.get("mode")
-        if mode in ALLOWED_MODES and mode != self.conf.get("MODE"):
-            updates["MODE"] = mode
-            restart_kiosk = True
+        wanted = {CONF_KEYS[key]: _conf_value(val) for key, val in valid.items() if key in CONF_KEYS}
+        schedule = valid.get("schedule")
+        if schedule:
+            wanted["DARK_START"] = schedule["dark_start"]
+            wanted["DARK_END"] = schedule["dark_end"]
+        updates = {key: val for key, val in wanted.items() if val != self.conf.get(key)}
 
-        player_url = payload.get("player_url")
-        if isinstance(player_url, str) and player_url.startswith(("https://", "http://")):
-            if player_url != self.conf.get("PLAYER_URL"):
-                updates["PLAYER_URL"] = player_url
-                restart_kiosk = True
-
-        resolution = payload.get("resolution")
-        if isinstance(resolution, str) and resolution and resolution != self.conf.get("DISPLAY_RESOLUTION"):
-            updates["DISPLAY_RESOLUTION"] = resolution
-
-        rotation = payload.get("rotation")
-        if isinstance(rotation, int) and rotation in ALLOWED_ROTATIONS:
-            if str(rotation) != self.conf.get("DISPLAY_ROTATION"):
-                updates["DISPLAY_ROTATION"] = str(rotation)
-                restart_kiosk = True
-
-        display_power = payload.get("display_power")
-        if display_power in ALLOWED_DISPLAY_POWER:
-            updates["DISPLAY_POWER"] = display_power
-
-        schedule = payload.get("schedule")
-        if isinstance(schedule, dict):
-            if "dark_start" in schedule:
-                updates["DARK_START"] = str(schedule["dark_start"])
-            if "dark_end" in schedule:
-                updates["DARK_END"] = str(schedule["dark_end"])
-
-        if "debug_inspector" in payload:
-            updates["DEBUG_INSPECTOR"] = "true" if payload["debug_inspector"] else "false"
-            restart_kiosk = True
-
-        self.desired.update(payload)
-        save_desired_cache(self.desired)
+        # The broker resends the retained config on every reconnect, so only a real
+        # change may end a manual display_on/display_off.
+        if any(valid.get(key, self.desired.get(key)) != self.desired.get(key) for key in ("display_power", "schedule")):
+            self.manual_power = None
 
         if updates:
             write_shell_conf(updates)
             self.conf = load_shell_conf()
-            log.info("Applied config updates: %s", list(updates.keys()))
+            log.info("Applied config updates: %s", list(updates))
 
-        if restart_kiosk:
+        if valid and valid != {key: self.desired.get(key) for key in valid}:
+            self.desired.update(valid)
+            save_desired_cache(self.desired)
+
+        if RESTART_KEYS & updates.keys():
             log.info("Restarting flk-kiosk.service to apply updated settings...")
             subprocess.run(["systemctl", "restart", "flk-kiosk.service"], check=False, timeout=15)
 
         self.evaluate_schedule()
-        return list(updates.keys())
+        return list(updates)
+
+    def _configured_power(self) -> str:
+        power_mode = self.desired.get("display_power", self.conf.get("DISPLAY_POWER", "on"))
+        if power_mode in ("on", "off"):
+            return power_mode
+        schedule = self.desired.get("schedule") or {
+            "dark_start": self.conf.get("DARK_START", "22:00"),
+            "dark_end": self.conf.get("DARK_END", "06:00"),
+        }
+        return "off" if is_in_dark_window(schedule) else "on"
 
     def evaluate_schedule(self) -> None:
-        power_mode = self.desired.get("display_power", self.conf.get("DISPLAY_POWER", "on"))
-        if power_mode == "on":
-            target = "on"
-        elif power_mode == "off":
-            target = "off"
-        else:
-            schedule = self.desired.get("schedule") or {
-                "dark_start": self.conf.get("DARK_START", "22:00"),
-                "dark_end": self.conf.get("DARK_END", "06:00"),
-            }
-            target = "off" if is_in_dark_window(schedule) else "on"
+        with self.power_lock:
+            configured = self._configured_power()
+            if configured != self.configured_power:
+                self.manual_power = None
+                self.configured_power = configured
+            target = self.manual_power or configured
+            if target != self.current_display_power:
+                log.info("Display power transition: %s -> %s", self.current_display_power, target)
+                self.current_display_power = apply_display_power(target)
 
-        if target != self.current_display_power:
-            log.info("Display power transition: %s -> %s", self.current_display_power, target)
+    def _set_manual_power(self, target: str) -> str:
+        """Hold a display state until the schedule switches or the config changes."""
+        with self.power_lock:
+            self.configured_power = self._configured_power()
+            self.manual_power = target
             self.current_display_power = apply_display_power(target)
+            return self.current_display_power
 
     def handle_command(self, cmd: dict[str, Any]) -> dict[str, Any]:
         """Execute strictly whitelisted commands only."""
@@ -154,13 +201,11 @@ class FlkAgent:
                 subprocess.Popen(["systemctl", "reboot"])
                 result["detail"] = "reboot initiated"
             elif action == "display_on":
-                self.current_display_power = apply_display_power("on")
-                result["detail"] = self.current_display_power
+                result["detail"] = self._set_manual_power("on")
             elif action == "display_off":
-                self.current_display_power = apply_display_power("off")
-                result["detail"] = self.current_display_power
+                result["detail"] = self._set_manual_power("off")
             elif action == "update_now":
-                subprocess.Popen(["/usr/local/sbin/flk-maintenance-update"])
+                subprocess.run(["systemctl", "start", "--no-block", "flk-maintenance.service"], check=True, timeout=15)
                 result["detail"] = "maintenance update triggered"
             elif action == "logs":
                 out = subprocess.run(
@@ -180,6 +225,22 @@ class FlkAgent:
             result["detail"] = str(exc)
 
         return result
+
+    def handle_message(self, client: mqtt.Client, topic: str, raw: bytes) -> None:
+        """Process one message. Must not raise: that would end paho's network thread."""
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError("payload is not a JSON object")
+            if topic.endswith("/config"):
+                ack = {"type": "config", "ok": True, "changed": self.apply_config(data)}
+            else:
+                ack = self.handle_command(data)
+        except Exception as exc:
+            log.exception("Failed to process message on %s", topic)
+            ack = {"ok": False, "detail": str(exc)}
+        client.publish(f"{self.topic_base}/cmd/ack", json.dumps(ack), qos=1)
+        self._publish_state()
 
     def _publish_state(self) -> None:
         if not self.client or not self.client.is_connected():
@@ -224,23 +285,7 @@ class FlkAgent:
                 log.warning("MQTT connect failed with rc=%s", rc)
 
         def on_message(cli: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
-            try:
-                data = json.loads(msg.payload.decode("utf-8"))
-            except Exception as exc:
-                log.warning("Invalid JSON on %s: %s", msg.topic, exc)
-                return
-
-            if msg.topic.endswith("/config"):
-                changed = self.apply_config(data)
-                cli.publish(
-                    f"{self.topic_base}/cmd/ack",
-                    json.dumps({"type": "config", "ok": True, "changed": changed}),
-                    qos=1,
-                )
-                self._publish_state()
-            elif msg.topic.endswith("/cmd"):
-                ack = self.handle_command(data)
-                cli.publish(f"{self.topic_base}/cmd/ack", json.dumps(ack), qos=1)
+            self.handle_message(cli, msg.topic, msg.payload)
 
         client.on_connect = on_connect
         client.on_message = on_message
