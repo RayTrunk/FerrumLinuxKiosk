@@ -1,0 +1,40 @@
+# FLK – Hardware & Acceptance Checklist
+
+## BIOS / UEFI settings (before rollout)
+- [ ] **Restore on AC Power Loss:** `Power On`
+- [ ] **Boot order:** SSD first (USB only for installation/rescue)
+- [ ] **Wake on LAN / hardware watchdog:** enabled (if the BIOS offers it)
+- [ ] **BIOS password** set
+
+## First start
+- [ ] Unattended USB installation on an empty SSD finishes without input
+- [ ] Plymouth shows the **FLK – Ferrum Linux Kiosk** logo without scrolling text
+- [ ] Hostname is `FLK-<last 6 hex digits of the primary MAC>` (`cat /data/identity.json`)
+- [ ] `/` is a read-only overlay (`flk-ro-setup --status` reports `overlay-ro: active`)
+- [ ] `/data` is writable; `/home/kiosk` is bound to `/data/kiosk`
+
+## Player, video & on-screen keyboard
+- [ ] The page from `PLAYER_URL` starts automatically in full screen
+- [ ] Hardware decoding is active (low CPU load with 1080p video)
+- [ ] HDMI audio works (if used)
+- [ ] Switching to `MODE="wayland-osk"` starts Weston, and the keyboard opens on text focus
+- [ ] With the network cable unplugged, the local **FLK fallback screen** appears (or the player keeps running offline)
+
+## Power loss, updates & watchdog
+- [ ] The player's pairing survives a **hard power loss** (pull the plug)
+- [ ] `flk-maintenance.timer` is active (`systemctl list-timers flk-maintenance.timer`)
+- [ ] After a manual `sudo /usr/local/sbin/flk-maintenance-update`, `/` is `ro` again
+- [ ] Hardware watchdog is active (`systemctl show -p RuntimeWatchdogUSec`)
+
+## Multi-tenant remote management (MQTT/HTTPS)
+- [ ] The device reports online under `flk/<tenant>/<device_id>/state`
+- [ ] Device A can **not** access topics of device B or another tenant (ACL test)
+- [ ] The dark schedule (`schedule`: `dark_start`/`dark_end`) switches the display off and on correctly **without internet**
+- [ ] Emergency reset with a USB stick holding an empty `flk-reclaim.flag` file cleanly resets pairing and certificates
+
+## VM test status (2026-12-23)
+Tested in QEMU with Debian 13.7, one VM each with UEFI and BIOS: installation from the USB stick without input, overlay and its fallback, update run without pending packages, remote management through API and broker (without TLS), rotation in both modes (`drm` with a VirGL GPU).
+
+Still open because it needs real hardware: hardware decoding, HDMI audio, switching the display off through DDC/CI or CEC, hardware watchdog, power loss, USB emergency reset.
+
+In a VM without a GPU, Cog crashes in `drm` mode (`drm_copy_shm_buffer_into_bo`, software rendering).

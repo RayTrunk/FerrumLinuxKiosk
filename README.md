@@ -1,0 +1,117 @@
+# FLK – Ferrum Linux Kiosk
+
+Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web player in **Cog (WPE WebKit)**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and **multi-tenant remote management over MQTT/HTTPS**.
+
+![FLK boot logo](assets/flk-boot-logo.svg)
+
+## Overview
+
+| Feature | Implementation |
+|---|---|
+| **Player engine** | Cog (WPE WebKit) + GStreamer + VA-API (Intel/AMD), shows the page set in `PLAYER_URL` |
+| **Modes (config file or MQTT)** | `MODE=drm` (signage only, no compositor) / `MODE=wayland-osk` (Weston + built-in on-screen keyboard) |
+| **Device naming** | Automatic: `FLK-<last 6 hex digits of the MAC>` (`flk-identity.service`) |
+| **Power loss protection** | Read-only root filesystem with `overlayfs` (upper layer in RAM), persistent `/data` partition |
+| **Watchdogs** | Hardware watchdog (`RuntimeWatchdogSec=30s`) + `systemd` auto-restart + `flk-agent` `sd_notify` |
+| **Updates & reboot** | `unattended-upgrades` (security only) at `03:00` (+ up to 25 min jitter), safe with the read-only root + optional daily reboot |
+| **Remote management** | Multi-tenant MQTT over TLS (`flk/<tenant>/<device_id>/...`) + FastAPI REST bridge |
+| **Emergency reset** | A USB stick with `flk-reclaim.flag` clears pairing and certificates without a reinstall |
+
+## Directory layout
+
+```text
+ferrum-linux-kiosk/
+├── assets/
+│   └── flk-boot-logo.svg             # 16:9 vector boot logo (FLK)
+├── installer/
+│   ├── preseed.cfg                   # Fully automated Debian 13 preseed
+│   ├── build-iso.sh                  # Builds the bootable auto-install ISO (BIOS & UEFI)
+│   └── install.sh                    # Idempotent installer (also runs directly on Debian 13)
+├── rootfs/
+│   ├── etc/flk/flk.conf              # Central kiosk configuration (persistent in /data/config)
+│   ├── etc/apt/apt.conf.d/           # Security-only unattended-upgrades
+│   ├── etc/systemd/system/           # flk-identity, flk-kiosk, flk-agent, maintenance.timer, rescue
+│   ├── etc/systemd/system.conf.d/    # Hardware watchdog (30s)
+│   ├── etc/systemd/journald.conf.d/  # Volatile logs in RAM (saves SSD writes)
+│   ├── usr/local/sbin/               # flk-identity, flk-kiosk-start, flk-display-ctl,
+│   │                                 # flk-maintenance-update, flk-ro-setup, flk-root-exec,
+│   │                                 # flk-rescue-check
+│   └── usr/share/
+│       ├── flk/fallback/index.html   # Local FLK fallback screen for network outages
+│       └── plymouth/themes/flk/      # Silent boot splash theme
+├── agent/flk_agent/                  # Python agent (MQTT over TLS, display schedule, telemetry)
+├── server/
+│   ├── docker-compose.yml            # Mosquitto (TLS + ACL) + FastAPI management API
+│   ├── mosquitto/config/             # Broker configuration & multi-tenant ACL example
+│   └── api/                          # FastAPI REST <-> MQTT bridge
+├── tests/                            # pytest: agent, API, shell scripts
+└── docs/
+    └── VERIFICATION.md               # Hardware acceptance & BIOS checklist
+```
+
+## Quick start
+
+### 1. Build the bootable auto-install ISO (on a Linux build host)
+```bash
+sudo apt install -y xorriso cpio gzip rsync
+chmod +x installer/build-iso.sh installer/install.sh
+./installer/build-iso.sh /path/to/debian-13-netinst-amd64.iso
+```
+Before a production build:
+- Set `PLAYER_URL` in `rootfs/etc/flk/flk.conf` to your player page. The default is a placeholder, with which the kiosk only shows the fallback screen.
+- Replace the placeholder `!LOCKED!` in `installer/preseed.cfg` with a real SHA-512 hash (`mkpasswd -m sha-512`).
+
+The installer uses German regional settings (locale, keyboard, time zone Europe/Berlin). Change them in `installer/preseed.cfg` if needed.
+
+The ISO wipes the first fixed disk without asking. Removable media and the installation stick itself are skipped.
+
+### 2. Or install directly on an existing minimal Debian 13
+```bash
+sudo ./installer/install.sh
+# Optionally without the read-only overlay, for testing:
+sudo ./installer/install.sh --no-ro
+```
+
+### 3. Start the central multi-tenant server
+```bash
+cd server
+cp mosquitto/config/acl.example mosquitto/config/acl
+# Put the TLS certificates into mosquitto/config/certs/ and create the password file:
+# mosquitto_passwd -c mosquitto/config/passwd flk-server
+# mosquitto_passwd mosquitto/config/passwd FLK-A1B2C3
+# Required by the API, docker compose does not start without them:
+echo "MQTT_ADMIN_PASS=<password of flk-server>" > .env
+echo "FLK_API_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up -d --build
+```
+
+The API speaks unencrypted HTTP on port 8080. Put a reverse proxy with TLS in front of it for access from outside.
+
+`GET /api/v1/tenants/<tenant>/devices/<device_id>/acks/<id>` returns the result of a command (for example `logs`). The `id` is part of the response to the command. The API keeps the last 50 results per device in memory.
+
+### 4. Tests
+```bash
+sudo apt install -y python3-pytest python3-paho-mqtt python3-psutil python3-fastapi python3-httpx shellcheck
+python3 -m pytest tests
+```
+
+## Changing the read-only system
+
+While the overlay is active, changes to `/` only reach the RAM. Make permanent changes with `flk-root-exec`, followed by a reboot:
+```bash
+sudo flk-root-exec apt-get install <package>
+sudo reboot
+```
+
+## MQTT topics
+
+- `flk/<tenant>/<device_id>/state` *(retained, LWT)*: status, IP, MAC, temperature, CPU/RAM, read-only state, display power, last update
+- `flk/<tenant>/<device_id>/config` *(retained)*: `mode`, `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `debug_inspector`
+- `flk/<tenant>/<device_id>/cmd`: `reload`, `reboot`, `display_on`, `display_off`, `logs`, `update_now`, `ping`
+- `flk/<tenant>/<device_id>/cmd/ack`: acknowledgement and result
+
+Notes:
+- Invalid fields in `config` are ignored and reported in the agent log.
+- `display_on` and `display_off` apply until the schedule switches, `display_power` or `schedule` changes, or the device restarts.
+- `days` (0 = Monday) is the day on which the dark window starts. Friday 22:00 to 06:00 therefore ends early on Saturday.
+- `rotation` matches a monitor that is turned clockwise. `resolution` only takes effect if the display offers that mode. The refresh rate is only used in `wayland-osk` mode.
