@@ -19,10 +19,10 @@ services:
     environment:
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
-      # Set MQTT_ADMIN_USER / MQTT_ADMIN_PASS and FLK_API_KEY via .env in production
+      # Required, set both in server/.env
       MQTT_ADMIN_USER: ${MQTT_ADMIN_USER:-flk-server}
-      MQTT_ADMIN_PASS: ${MQTT_ADMIN_PASS:-}
-      FLK_API_KEY: ${FLK_API_KEY:-}
+      MQTT_ADMIN_PASS: ${MQTT_ADMIN_PASS:?set MQTT_ADMIN_PASS in server/.env}
+      FLK_API_KEY: ${FLK_API_KEY:?set FLK_API_KEY in server/.env}
     depends_on:
       - mosquitto
 
