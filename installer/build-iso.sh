@@ -31,14 +31,16 @@ mkdir -p "${WORK_DIR}/iso/flk-payload"
 rsync -a \
   --exclude '.git' \
   --exclude 'server' \
+  --exclude 'tests' \
+  --exclude '__pycache__' \
   --exclude '*.iso' \
   "${REPO_ROOT}/" "${WORK_DIR}/iso/flk-payload/"
 
 echo "[FLK] Injecting preseed.cfg into initrd..."
 pushd "${WORK_DIR}/initrd" >/dev/null
-gzip -dc "${WORK_DIR}/iso/install.amd/initrd.gz" | cpio -id --quiet
-cp "${SCRIPT_DIR}/preseed.cfg" "${WORK_DIR}/initrd/preseed.cfg"
-find . | cpio -H newc -o --quiet | gzip -9 > "${WORK_DIR}/iso/install.amd/initrd.gz"
+cp "${SCRIPT_DIR}/preseed.cfg" preseed.cfg
+# The kernel unpacks concatenated archives. Repacking the initrd would need root for its device nodes.
+echo preseed.cfg | cpio -H newc -o --quiet | gzip -9 >> "${WORK_DIR}/iso/install.amd/initrd.gz"
 popd >/dev/null
 
 echo "[FLK] Configuring unattended boot entries (BIOS & UEFI)..."
@@ -66,9 +68,12 @@ EOF
 fi
 
 echo "[FLK] Rebuilding hybrid bootable ISO: ${OUTPUT_ISO}"
+# Reuse the isohybrid boot code of the Debian ISO, without it a USB stick does not boot.
+dd if="${DEBIAN_ISO}" of="${WORK_DIR}/isohdpfx.bin" bs=1 count=432 status=none
 xorriso -as mkisofs \
   -r -J -joliet-long -l \
   -V "FLK_DEBIAN13" \
+  -isohybrid-mbr "${WORK_DIR}/isohdpfx.bin" \
   -b isolinux/isolinux.bin \
   -c isolinux/boot.cat \
   -no-emul-boot -boot-load-size 4 -boot-info-table \

@@ -50,8 +50,11 @@ chown -R kiosk:kiosk /data/kiosk
 chmod 700 /data/certs
 
 # 4. Copy rootfs overlay files
-cp -a "${REPO_ROOT}/rootfs/etc/." /etc/
-cp -a "${REPO_ROOT}/rootfs/usr/." /usr/
+# Drop the symlink first, cp would write the defaults through it into /data/config.
+rm -f /etc/flk/flk.conf
+# Keep owner and mode of the existing system directories.
+cp -R --no-preserve=mode,ownership "${REPO_ROOT}/rootfs/etc/." /etc/
+cp -R --no-preserve=mode,ownership "${REPO_ROOT}/rootfs/usr/." /usr/
 chmod +x /usr/local/sbin/flk-*
 
 # 5. Copy default config into persistent /data/config (do not overwrite existing)
@@ -63,8 +66,7 @@ ln -sf /data/config/flk.conf /etc/flk/flk.conf
 
 # 6. Install flk-agent
 mkdir -p /opt/flk-agent
-cp -a "${REPO_ROOT}/agent/." /opt/flk-agent/
-chmod +x /opt/flk-agent/flk_agent/main.py
+cp -R --no-preserve=mode,ownership "${REPO_ROOT}/agent/." /opt/flk-agent/
 
 # 7. Render FLK boot logo SVG -> PNG for Plymouth & fallback screen
 cp "${REPO_ROOT}/assets/flk-boot-logo.svg" /usr/share/flk/fallback/flk-boot-logo.svg
@@ -108,6 +110,8 @@ systemctl enable \
   flk-rescue-check.service \
   chrony.service \
   NetworkManager.service
+# flk-maintenance replaces these. With the overlay they would only fill the RAM.
+systemctl mask apt-daily.timer apt-daily-upgrade.timer
 
 # 12. Optional Read-Only RootFS with OverlayFS initramfs hook
 if [[ "${ENABLE_RO}" -eq 1 ]]; then
