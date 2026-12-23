@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FLK – Ferrum Linux Kiosk</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0B0F14;
+      color: #CBD5E1;
+      font-family: 'DejaVu Sans', Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    img {
+      width: 56vw;
+      max-width: 720px;
+      height: auto;
+    }
+    .status {
+      margin-top: 12px;
+      font-size: 16px;
+      letter-spacing: 0.08em;
+      color: #64748B;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <img src="flk-boot-logo.svg" alt="FLK – Ferrum Linux Kiosk">
+  <div class="status" id="status">Connecting …</div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var target = params.get('target') || 'https://player.example.invalid/';
+      var el = document.getElementById('status');
+      var tries = 0;
+
+      function retry() {
+        tries++;
+        el.textContent = 'Checking connection (attempt ' + tries + ') …';
+        fetch(target, { mode: 'no-cors', cache: 'no-store' })
+          .then(function () { window.location.replace(target); })
+          .catch(function () { setTimeout(retry, 5000); });
+      }
+      setTimeout(retry, 4000);
+    })();
+  </script>
+</body>
+</html>

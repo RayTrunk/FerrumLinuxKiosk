@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# FLK – Sets deterministic hostname & device ID: FLK-<last 6 hex chars of MAC>
+set -euo pipefail
+
+DATA_DIR="/data"
+ID_FILE="${DATA_DIR}/identity.json"
+mkdir -p "${DATA_DIR}"
+
+pick_iface() {
+  local iface
+  # Prefer physical Ethernet interfaces (exclude lo, docker, veth, virbr, wlan)
+  for path in /sys/class/net/*; do
+    iface="$(basename "${path}")"
+    [[ "${iface}" == "lo" ]] && continue
+    [[ ! -e "${path}/device" ]] && continue
+    [[ -d "${path}/wireless" ]] && continue
+    echo "${iface}"
+    return 0
+  done
+  # Fallback to physical wireless interface
+  for path in /sys/class/net/*; do
+    iface="$(basename "${path}")"
+    [[ "${iface}" == "lo" ]] && continue
+    [[ ! -e "${path}/device" ]] && continue
+    echo "${iface}"
+    return 0
+  done
+  return 1
+}
+
+IFACE="$(pick_iface || true)"
+if [[ -z "${IFACE}" ]]; then
+  echo "[flk-identity] No physical network interface found; keeping existing hostname."
+  exit 0
+fi
+
+RAW_MAC="$(cat "/sys/class/net/${IFACE}/address" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+MAC6="${RAW_MAC: -6}"
+DEVICE_ID="FLK-${MAC6}"
+
+# Persist identity JSON
+cat > "${ID_FILE}" <<EOF
+{
+  "device_id": "${DEVICE_ID}",
+  "interface": "${IFACE}",
+  "mac": "$(cat "/sys/class/net/${IFACE}/address" | tr '[:lower:]' '[:upper:]')"
+}
+EOF
+
+# Apply hostname dynamically (works even on RO rootfs overlay)
+hostnamectl set-hostname "${DEVICE_ID}" 2>/dev/null || hostname "${DEVICE_ID}"
+if [[ -w /etc/hostname ]]; then
+  echo "${DEVICE_ID}" > /etc/hostname
+fi
+if [[ -w /etc/hosts ]]; then
+  if grep -q '127.0.1.1' /etc/hosts; then
+    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t${DEVICE_ID}/" /etc/hosts
+  else
+    echo -e "127.0.1.1\t${DEVICE_ID}" >> /etc/hosts
+  fi
+fi
+
+echo "[flk-identity] Assigned device identity: ${DEVICE_ID} (from ${IFACE})"

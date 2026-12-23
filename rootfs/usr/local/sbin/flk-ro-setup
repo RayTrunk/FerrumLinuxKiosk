@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# FLK – Helper to toggle Read-Only RootFS with tmpfs OverlayFS via initramfs-tools
+set -euo pipefail
+
+ACTION="${1:---status}"
+HOOK_CONF="/etc/flk/ro-enabled"
+
+case "${ACTION}" in
+  --enable)
+    touch "${HOOK_CONF}"
+    cat > /etc/initramfs-tools/scripts/init-bottom/flk-overlay <<'EOF'
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+  prereqs) prereqs; exit 0 ;;
+esac
+
+if [ ! -f "${rootmnt}/etc/flk/ro-enabled" ]; then
+  exit 0
+fi
+
+mkdir -p /run/flk-ro /run/flk-rw
+mount --move "${rootmnt}" /run/flk-ro
+mount -t tmpfs -o mode=0755,size=25% tmpfs /run/flk-rw
+mkdir -p /run/flk-rw/upper /run/flk-rw/work
+mount -t overlay overlay \
+  -o lowerdir=/run/flk-ro,upperdir=/run/flk-rw/upper,workdir=/run/flk-rw/work \
+  "${rootmnt}"
+mkdir -p "${rootmnt}/media/root-ro"
+mount --move /run/flk-ro "${rootmnt}/media/root-ro"
+mount -o remount,ro "${rootmnt}/media/root-ro" || true
+EOF
+    chmod +x /etc/initramfs-tools/scripts/init-bottom/flk-overlay
+    update-initramfs -u
+    echo "[flk-ro-setup] Read-Only OverlayFS enabled (takes effect on next reboot)."
+    ;;
+  --disable)
+    rm -f "${HOOK_CONF}" /etc/initramfs-tools/scripts/init-bottom/flk-overlay
+    update-initramfs -u
+    echo "[flk-ro-setup] Read-Only OverlayFS disabled (takes effect on next reboot)."
+    ;;
+  --status)
+    if awk '$2 == "/" {print $3}' /proc/mounts | grep -qx "overlay"; then
+      echo "overlay-ro: active"
+    else
+      echo "overlay-ro: inactive"
+    fi
+    ;;
+  *)
+    echo "Usage: $0 {--enable|--disable|--status}"
+    exit 1
+    ;;
+esac

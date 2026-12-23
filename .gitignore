@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+*.iso
+
+# Secrets: never commit
+.env
+server/mosquitto/config/passwd
+server/mosquitto/config/acl
+server/mosquitto/config/certs/

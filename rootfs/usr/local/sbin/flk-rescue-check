@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# FLK – Checks mounted USB media for flk-reclaim.flag to reset device pairing locally
+set -euo pipefail
+
+for dev in /dev/sd*1 /dev/nvme*p1; do
+  [[ -b "${dev}" ]] || continue
+  mnt="$(mktemp -d)"
+  if mount -o ro "${dev}" "${mnt}" 2>/dev/null; then
+    if [[ -f "${mnt}/flk-reclaim.flag" ]]; then
+      echo "[flk-rescue-check] Found flk-reclaim.flag on ${dev}. Resetting pairing state..."
+      rm -rf /data/certs/* /data/state/*
+      rm -rf /data/kiosk/.local/share/webkitgtk* /data/kiosk/.cache/*
+      echo "[flk-rescue-check] Reset complete."
+    fi
+    umount "${mnt}" || true
+  fi
+  rmdir "${mnt}" || true
+done

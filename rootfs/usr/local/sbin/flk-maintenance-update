@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# FLK – Nightly security-only maintenance update (safe for Read-Only RootFS + optional daily reboot)
+set -euo pipefail
+
+CONF="/etc/flk/flk.conf"
+if [[ -f "${CONF}" ]]; then
+  # shellcheck source=/dev/null
+  source "${CONF}"
+fi
+
+DAILY_REBOOT="${DAILY_REBOOT:-true}"
+LOCK_FILE="/run/flk-maintenance.lock"
+exec 9>"${LOCK_FILE}"
+flock -n 9 || { echo "[flk-maintenance] Already running."; exit 0; }
+
+RO_MOUNT="$(awk '$2 == "/" {print $4}' /proc/mounts | head -n1)"
+IS_OVERLAY=0
+if awk '$2 == "/" {print $3}' /proc/mounts | grep -qx "overlay"; then
+  IS_OVERLAY=1
+fi
+
+remount_rw() {
+  if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
+    mount -o remount,rw /media/root-ro
+  else
+    mount -o remount,rw / || true
+  fi
+}
+
+remount_ro() {
+  sync || true
+  if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
+    mount -o remount,ro /media/root-ro || true
+  else
+    mount -o remount,ro / || true
+  fi
+}
+
+trap remount_ro EXIT
+
+echo "[flk-maintenance] Running nightly security-only unattended-upgrades..."
+remount_rw
+
+if [[ "${IS_OVERLAY}" -eq 1 && -d /media/root-ro ]]; then
+  echo "[flk-maintenance] Updating underlying RO root via chroot /media/root-ro..."
+  mount --bind /dev /media/root-ro/dev || true
+  mount --bind /proc /media/root-ro/proc || true
+  mount --bind /sys /media/root-ro/sys || true
+  chroot /media/root-ro /usr/bin/unattended-upgrade -d || true
+  umount /media/root-ro/sys /media/root-ro/proc /media/root-ro/dev || true
+else
+  /usr/bin/unattended-upgrade -d || true
+fi
+
+remount_ro
+date -u +"%Y-%m-%dT%H:%M:%SZ" > /data/state/last-update.txt
+
+if [[ "${DAILY_REBOOT}" == "true" ]] || [[ -f /var/run/reboot-required ]]; then
+  echo "[flk-maintenance] Reboot scheduled after maintenance window."
+  systemctl reboot
+fi

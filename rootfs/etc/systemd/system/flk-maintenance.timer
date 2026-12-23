@@ -1,0 +1,10 @@
+[Unit]
+Description=FLK Nightly Maintenance Timer (03:00 local + random jitter)
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=25min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

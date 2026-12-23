@@ -1,0 +1,22 @@
+[Unit]
+Description=FLK - Ferrum Linux Kiosk Display Service (Cog / WPE WebKit)
+After=flk-identity.service network-online.target sound.target plymouth-quit.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kiosk
+Group=kiosk
+Environment=HOME=/home/kiosk
+Environment=XDG_RUNTIME_DIR=/run/kiosk
+RuntimeDirectory=kiosk
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/sbin/flk-kiosk-start
+Restart=always
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=6
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# FLK – Starts Cog (WPE WebKit) in either MODE=drm or MODE=wayland-osk
+set -euo pipefail
+
+CONF="/etc/flk/flk.conf"
+if [[ -f "${CONF}" ]]; then
+  # shellcheck source=/dev/null
+  source "${CONF}"
+fi
+
+MODE="${MODE:-drm}"
+PLAYER_URL="${PLAYER_URL:-https://player.example.invalid/}"
+FALLBACK_URL="file:///usr/share/flk/fallback/index.html"
+DEBUG_INSPECTOR="${DEBUG_INSPECTOR:-false}"
+DEBUG_INSPECTOR_PORT="${DEBUG_INSPECTOR_PORT:-12345}"
+EXTRA_COG_ARGS="${EXTRA_COG_ARGS:-}"
+
+if [[ "${DEBUG_INSPECTOR}" == "true" ]]; then
+  export WEBKIT_INSPECTOR_SERVER="0.0.0.0:${DEBUG_INSPECTOR_PORT}"
+fi
+
+# Prefer VA-API hardware decoding where available
+export GST_VAAPI_ALL_DRIVERS=1
+
+# Brief wait for DNS/URL reachability; fall back gracefully to local status screen
+TARGET_URL="${PLAYER_URL}"
+if ! curl -fsS --max-time 6 -I "${PLAYER_URL}" >/dev/null 2>&1; then
+  echo "[flk-kiosk-start] Player URL not yet reachable, starting with local fallback screen."
+  TARGET_URL="${FALLBACK_URL}?target=$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))' "${PLAYER_URL}")"
+fi
+
+if [[ "${MODE}" == "wayland-osk" ]]; then
+  echo "[flk-kiosk-start] Starting Weston (with integrated OSK) + Cog (Wayland)..."
+  mkdir -p "${XDG_RUNTIME_DIR:-/run/kiosk}"
+  # Minimal weston.ini with built-in virtual keyboard & no panel
+  WESTON_INI="${XDG_RUNTIME_DIR:-/run/kiosk}/weston.ini"
+  cat > "${WESTON_INI}" <<EOF
+[core]
+idle-time=0
+
+[shell]
+panel-position=none
+locking=false
+
+[input-method]
+path=/usr/libexec/weston-keyboard
+EOF
+  exec /usr/bin/weston --config="${WESTON_INI}" --shell=kiosk-shell.so -- \
+    /usr/bin/cog --platform=wl ${EXTRA_COG_ARGS} "${TARGET_URL}"
+else
+  echo "[flk-kiosk-start] Starting Cog directly on DRM/KMS..."
+  exec /usr/bin/cog --platform=drm ${EXTRA_COG_ARGS} "${TARGET_URL}"
+fi

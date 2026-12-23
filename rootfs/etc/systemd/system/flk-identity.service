@@ -1,0 +1,12 @@
+[Unit]
+Description=FLK Identity Generator (FLK-<last 6 MAC>)
+After=local-fs.target systemd-udevd.service
+Before=network-pre.target flk-agent.service flk-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/flk-identity
+
+[Install]
+WantedBy=multi-user.target

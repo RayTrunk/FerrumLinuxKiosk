@@ -1,0 +1,16 @@
+[Unit]
+Description=FLK Multi-Tenant Management & Watchdog Agent (MQTT/HTTPS)
+After=flk-identity.service network-online.target chrony.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m flk_agent.main
+WorkingDirectory=/opt/flk-agent
+Environment=PYTHONPATH=/opt/flk-agent
+Restart=always
+RestartSec=5
+WatchdogSec=60s
+
+[Install]
+WantedBy=multi-user.target

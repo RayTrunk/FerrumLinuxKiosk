@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" role="img" aria-label="FLK Ferrum Linux Kiosk Boot Logo">
+  <defs>
+    <!-- Deep matte obsidian background -->
+    <radialGradient id="bgGlow" cx="50%" cy="44%" r="52%">
+      <stop offset="0%" stop-color="#141B24"/>
+      <stop offset="58%" stop-color="#0B0F14"/>
+      <stop offset="100%" stop-color="#07090D"/>
+    </radialGradient>
+
+    <!-- Crisp brushed titanium / steel gradient -->
+    <linearGradient id="steelLight" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="40%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+
+    <!-- Facet shadow steel -->
+    <linearGradient id="steelMid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+
+    <!-- Subtle electric cyan/blue accent -->
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+
+    <filter id="accentGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1920" height="1080" fill="url(#bgGlow)"/>
+
+  <!-- Clean iconic geometric mark: forged iron hexagon with precision display-aperture & folded F negative space -->
+  <g transform="translate(960, 442)">
+    <!-- Subtle outer ring frame (ultra-thin) -->
+    <polygon
+      points="0,-122 106,-61 106,61 0,122 -106,61 -106,-61"
+      fill="none"
+      stroke="#1E293B"
+      stroke-width="2"
+    />
+
+    <!-- Top-left forged steel facet (forms clean architectural chevron / stylized F upper wing) -->
+    <polygon
+      points="0,-102 88,-51 54,-31 0,-62 -54,-31 -54,51 -88,31 -88,-51"
+      fill="url(#steelLight)"
+    />
+
+    <!-- Lower-right steel facet (interlocking display bezel geometry) -->
+    <polygon
+      points="88,-31 88,51 0,102 -54,71 -20,51 0,62 54,31 54,-11"
+      fill="url(#steelMid)"
+    />
+
+    <!-- Precision accent slash / power spark in the center (Ferrum energy core) -->
+    <polygon
+      points="-26,-16 32,-16 14,6 -26,6"
+      fill="url(#accent)"
+      filter="url(#accentGlow)"
+    />
+
+    <!-- Subtle inner lower dot / anchor balancing the negative space -->
+    <rect x="-26" y="18" width="18" height="18" fill="url(#steelLight)" opacity="0.95"/>
+  </g>
+
+  <!-- Primary wordmark (kept clean and unchanged) -->
+  <text
+    x="960"
+    y="658"
+    text-anchor="middle"
+    fill="#F8FAFC"
+    font-family="Inter, 'Segoe UI', Roboto, 'DejaVu Sans', Arial, sans-serif"
+    font-size="82"
+    font-weight="700"
+    letter-spacing="22"
+  >FLK</text>
+
+  <!-- Subtle divider rule -->
+  <line x1="760" y1="686" x2="1160" y2="686" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Product subtitle (kept clean and unchanged) -->
+  <text
+    x="960"
+    y="724"
+    text-anchor="middle"
+    fill="#94A3B8"
+    font-family="Inter, 'Segoe UI', Roboto, 'DejaVu Sans', Arial, sans-serif"
+    font-size="23"
+    font-weight="500"
+    letter-spacing="11"
+  >FERRUM LINUX KIOSK</text>
+</svg>

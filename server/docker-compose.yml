@@ -1,0 +1,31 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: flk-mosquitto
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+
+  api:
+    build: ./api
+    container_name: flk-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      # Set MQTT_ADMIN_USER / MQTT_ADMIN_PASS and FLK_API_KEY via .env in production
+      MQTT_ADMIN_USER: ${MQTT_ADMIN_USER:-flk-server}
+      MQTT_ADMIN_PASS: ${MQTT_ADMIN_PASS:-}
+      FLK_API_KEY: ${FLK_API_KEY:-}
+    depends_on:
+      - mosquitto
+
+volumes:
+  mosquitto_data:
+  mosquitto_log:

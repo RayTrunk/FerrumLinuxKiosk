@@ -1,0 +1,11 @@
+[Unit]
+Description=FLK USB Rescue Flag Check (flk-reclaim.flag)
+After=local-fs.target
+Before=flk-agent.service flk-kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/flk-rescue-check
+
+[Install]
+WantedBy=multi-user.target

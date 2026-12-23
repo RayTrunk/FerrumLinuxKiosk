@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=FLK - Ferrum Linux Kiosk
+Description=Minimal matte dark boot splash for Ferrum Linux Kiosk
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/flk
+ScriptFile=/usr/share/plymouth/themes/flk/flk.script

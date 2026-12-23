@@ -1,0 +1,8 @@
+[Unit]
+Description=FLK Nightly Security Maintenance (RO-safe)
+After=network-online.target chrony.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/flk-maintenance-update

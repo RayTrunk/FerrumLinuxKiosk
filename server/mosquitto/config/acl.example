@@ -1,0 +1,13 @@
+# FLK Multi-Tenant MQTT ACL Example
+# Copy to `acl` and generate per-device credentials via mosquitto_passwd.
+
+# Central API server has full access to all tenants
+user flk-server
+topic readwrite flk/#
+
+# Example tenant device: can ONLY access its own topic namespace!
+user FLK-A1B2C3
+topic write flk/tenant-a/FLK-A1B2C3/state
+topic write flk/tenant-a/FLK-A1B2C3/cmd/ack
+topic read  flk/tenant-a/FLK-A1B2C3/config
+topic read  flk/tenant-a/FLK-A1B2C3/cmd
