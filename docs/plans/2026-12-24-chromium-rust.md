@@ -85,7 +85,6 @@ Rules:
 
 ```text
 +--------------------------------------------------+
-| [brand logo]                                     |
 |                                                  |
 |                    [FLK logo]                    |
 |                                                  |
@@ -102,7 +101,6 @@ Rules:
 
 - The ID is the FLK device ID (`FLK-` and the last 6 digits of the MAC address), the same one used for remote management.
 - IPv4 addresses of all connected interfaces are listed and update by themselves. If an interface has none, its global IPv6 address is shown.
-- The brand logo at the top left is optional. It is read from `/data/config/brand-logo.svg` or `.png`. The repository contains no third-party logo, `build-iso.sh --brand-logo <file>` puts one into an ISO.
 - Only the host name of the page appears, never the full address, because it may contain access tokens.
 - Language follows the system locale: German or English.
 - The next attempts follow after 2, 5, 10, 30 and then every 60 s, and immediately when the network returns.
@@ -295,14 +293,13 @@ These could change details, but not the design:
 
 ## 9. Decisions
 
-Confirmed by the owner on 2026-12-24: device ID on the status screen, running page stays when the connection drops, sound off by default, 4 GB RAM, on-screen keyboard switchable, dark period by signal, CEC or black picture, rotation and resolution selectable, permanent logins, system updates from Debian and app updates from GitHub, design rules in 4.7, brand logo at the top left, copyright line.
+Confirmed by the owner on 2026-12-24: device ID on the status screen, running page stays when the connection drops, sound off by default, 4 GB RAM, on-screen keyboard switchable, dark period by signal, CEC or black picture, rotation and resolution selectable, permanent logins, system updates from Debian and app updates from GitHub, design rules in 4.7, copyright line.
 
 Made in this plan and approved with it:
 1. `sway` instead of Weston, own keyboard with German as default.
 2. Settings screen directly on the device, protected by a PIN.
-3. The brand logo is a file on the device and not part of the repository.
-4. Volume 40 % once sound is switched on, volume keys on attached keyboards off.
-5. `reload` only reloads the page, `restart_browser` is the hard way.
-6. The server remains Python for now.
+3. Volume 40 % once sound is switched on, volume keys on attached keyboards off.
+4. `reload` only reloads the page, `restart_browser` is the hard way.
+5. The server remains Python for now.
 
 Open until phase 5: which public GitHub repository delivers the app packages.
