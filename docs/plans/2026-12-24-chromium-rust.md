@@ -95,7 +95,7 @@ Rules:
 |                                                  |
 |               No page configured                 |
 |                                                  |
-|                                    (C) R. Trunk  |
+|                                                  |
 +--------------------------------------------------+
 ```
 
@@ -157,6 +157,7 @@ Rules:
 - Shows and changes: page address, sound on/off and volume, output, on-screen keyboard, display schedule and method, rotation, resolution, language of the keyboard. Also shows ID, IP addresses and versions, and offers reload, update and restart.
 - The running page stays loaded behind it. It cannot read or operate the settings screen.
 - It closes after 2 minutes without input.
+- The copyright line "(C) R. Trunk" appears only here, not on the status screen.
 - Changes made here and on the server use the same settings, the last change wins. The device reports its values. A `config` that the broker merely resends does not overwrite a local change.
 
 ### 4.7 Design of all FLK screens
@@ -293,7 +294,7 @@ These could change details, but not the design:
 
 ## 9. Decisions
 
-Confirmed by the owner on 2026-12-24: device ID on the status screen, running page stays when the connection drops, sound off by default, 4 GB RAM, on-screen keyboard switchable, dark period by signal, CEC or black picture, rotation and resolution selectable, permanent logins, system updates from Debian and app updates from GitHub, design rules in 4.7, copyright line.
+Confirmed by the owner on 2026-12-24: device ID on the status screen, running page stays when the connection drops, sound off by default, 4 GB RAM, on-screen keyboard switchable, dark period by signal, CEC or black picture, rotation and resolution selectable, permanent logins, system updates from Debian and app updates from GitHub, design rules in 4.7, copyright line only on the settings screen.
 
 Made in this plan and approved with it:
 1. `sway` instead of Weston, own keyboard with German as default.
