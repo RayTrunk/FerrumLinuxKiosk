@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Starts Cog (WPE WebKit) in either MODE=drm or MODE=wayland-osk
+# FLK – Starts the kiosk: Chromium on sway, or Cog (WPE WebKit) with ENGINE=cog
 set -euo pipefail
 
 CONF="${FLK_CONF:-/etc/flk/flk.conf}"
@@ -7,6 +7,18 @@ DRM_DIR="${FLK_DRM_DIR:-/sys/class/drm}"
 if [[ -f "${CONF}" ]]; then
   # shellcheck source=/dev/null
   source "${CONF}"
+fi
+
+FLK_BIN="${FLK_BIN:-/usr/lib/flk/flk}"
+if [[ "${ENGINE:-chromium}" != "cog" && -x "${FLK_BIN}" ]]; then
+  if [[ -f /etc/default/keyboard ]]; then
+    # shellcheck source=/dev/null
+    source /etc/default/keyboard
+  fi
+  export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-de}"
+  # Ctrl+Alt+F1 to F12 must not switch to an empty console.
+  export XKB_DEFAULT_OPTIONS="srvrkeys:none"
+  exec sway --config /usr/share/flk/sway.conf
 fi
 
 MODE="${MODE:-drm}"

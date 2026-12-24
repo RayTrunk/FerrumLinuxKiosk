@@ -61,6 +61,16 @@ def kiosk(fake, tmp_path):
     return start
 
 
+def test_chromium_runs_on_sway(kiosk, fake, tmp_path, monkeypatch):
+    fake.command("sway", 'echo "options=${XKB_DEFAULT_OPTIONS}"')
+    monkeypatch.setenv("FLK_BIN", "/bin/true")
+    out, call = kiosk()
+    assert call == "sway --config /usr/share/flk/sway.conf"
+    assert "options=srvrkeys:none" in out
+    _, call = kiosk(ENGINE="cog")
+    assert call.startswith("cog ")
+
+
 # Cog counts counter-clockwise quarter turns, DISPLAY_ROTATION is clockwise degrees.
 @pytest.mark.parametrize("degrees, turns", [("90", 3), ("180", 2), ("270", 1)])
 def test_drm_rotation(kiosk, degrees, turns):

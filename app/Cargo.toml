@@ -1,0 +1,20 @@
+[package]
+name = "flk"
+version = "0.2.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Ferrum Linux Kiosk: browser session, status screen and device control"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+if-addrs = "0.13"
+libc = "0.2"
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

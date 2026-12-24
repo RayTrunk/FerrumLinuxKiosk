@@ -1,0 +1,23 @@
+@font-face { font-family: B612; src: local("B612"), local("B612 Regular"); }
+* { box-sizing: border-box; margin: 0; }
+html { font-size: min(1.0416667vw, 1.8518519vh); cursor: none; }
+body { background: #0B0F14; color: #F8FAFC; font: 1.2rem/1.4 B612, "DejaVu Sans", sans-serif; overflow: hidden; }
+main { height: 100vh; display: grid; align-content: center; grid-template-columns: 19rem 1fr; column-gap: 4.8rem; align-items: center; padding: 3.6rem 4.8rem; }
+.mark { text-align: center; }
+.mark svg { width: 15rem; display: block; margin: 0 auto; }
+.mark b { display: block; font-size: 3.6rem; line-height: 1; letter-spacing: .24em; margin: 1rem -.24em 0 0; }
+.mark small { display: block; font-size: .95rem; color: #A9B7C9; margin-top: .8rem; }
+.serial { font: 700 7.4rem/1 "B612 Mono", "DejaVu Sans Mono", monospace; letter-spacing: -.045em; white-space: nowrap; margin-left: -.4rem; }
+dl { margin-top: 2.2rem; border-top: .1rem solid #5F7086; }
+dl div { display: grid; grid-template-columns: 9.5rem 1fr; padding: .8rem 0; border-bottom: .1rem solid #202A36; font-size: 1.6rem; }
+dt, p { color: #A9B7C9; }
+dd { overflow-wrap: anywhere; }
+h1 { font-size: 2rem; line-height: 1.25; margin-top: 2.2rem; }
+.warn { color: #FFC457; }
+p { font-size: 1.3rem; margin-top: .5rem; max-width: 34em; overflow-wrap: anywhere; }
+@media (orientation: portrait) {
+  html { font-size: min(1.8518519vw, 1.0416667vh); }
+  main { grid-template-columns: 1fr; row-gap: 4.4rem; padding: 3.6rem; }
+  .mark { justify-self: start; }
+  .serial { font-size: 6.8rem; }
+}

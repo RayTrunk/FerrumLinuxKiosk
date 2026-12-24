@@ -25,6 +25,7 @@ if [[ "${FROM_INSTALLER}" -eq 0 ]]; then
   apt-get install -y --no-install-recommends \
     sudo curl jq ca-certificates chrony \
     unattended-upgrades apt-listchanges \
+    chromium chromium-sandbox sway vainfo wireplumber \
     cog \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
     gstreamer1.0-libav gstreamer1.0-vaapi \
@@ -32,7 +33,7 @@ if [[ "${FROM_INSTALLER}" -eq 0 ]]; then
     alsa-utils pipewire-audio \
     weston wvkbd \
     plymouth plymouth-themes librsvg2-bin \
-    fonts-dejavu-core fonts-noto-color-emoji \
+    fonts-b612 fonts-dejavu-core fonts-noto-color-emoji \
     python3 python3-paho-mqtt python3-requests python3-yaml python3-psutil \
     ddcutil v4l-utils smartmontools zram-tools \
     network-manager wpasupplicant \
@@ -67,6 +68,12 @@ ln -sf /data/config/flk.conf /etc/flk/flk.conf
 # 6. Install flk-agent
 mkdir -p /opt/flk-agent
 cp -R --no-preserve=mode,ownership "${REPO_ROOT}/agent/." /opt/flk-agent/
+
+if [[ -f "${REPO_ROOT}/dist/flk" ]]; then
+  install -Dm755 "${REPO_ROOT}/dist/flk" /usr/lib/flk/flk
+else
+  echo "[FLK] Warning: dist/flk is missing (run app/build.sh), the kiosk will use Cog."
+fi
 
 # 7. Render FLK boot logo SVG -> PNG for Plymouth & fallback screen
 cp "${REPO_ROOT}/assets/flk-boot-logo.svg" /usr/share/flk/fallback/flk-boot-logo.svg

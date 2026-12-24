@@ -8,3 +8,7 @@ __pycache__/
 server/mosquitto/config/passwd
 server/mosquitto/config/acl
 server/mosquitto/config/certs/
+
+# Rust
+/app/target/
+/dist/

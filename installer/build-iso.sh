@@ -18,6 +18,8 @@ for cmd in xorriso cpio gzip rsync; do
   command -v "${cmd}" >/dev/null 2>&1 || { echo "Missing required tool: ${cmd}"; exit 1; }
 done
 
+[[ -f "${REPO_ROOT}/dist/flk" ]] || { echo "dist/flk is missing, run app/build.sh first"; exit 1; }
+
 echo "[FLK] Cleaning work directory: ${WORK_DIR}"
 rm -rf "${WORK_DIR}"
 mkdir -p "${WORK_DIR}/iso" "${WORK_DIR}/initrd"
@@ -31,6 +33,7 @@ mkdir -p "${WORK_DIR}/iso/flk-payload"
 rsync -a \
   --exclude '.git' \
   --exclude 'server' \
+  --exclude 'app' \
   --exclude 'tests' \
   --exclude '__pycache__' \
   --exclude '*.iso' \

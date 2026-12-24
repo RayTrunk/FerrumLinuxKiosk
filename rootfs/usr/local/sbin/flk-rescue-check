@@ -9,7 +9,7 @@ for dev in /dev/sd*1 /dev/nvme*p1; do
     if [[ -f "${mnt}/flk-reclaim.flag" ]]; then
       echo "[flk-rescue-check] Found flk-reclaim.flag on ${dev}. Resetting pairing state..."
       rm -rf /data/certs/* /data/state/*
-      rm -rf /data/kiosk/.local/share/webkitgtk* /data/kiosk/.cache/*
+      rm -rf /data/kiosk/.local/share/webkitgtk* /data/kiosk/.cache/* /data/kiosk/chromium
       echo "[flk-rescue-check] Reset complete."
     fi
     umount "${mnt}" || true

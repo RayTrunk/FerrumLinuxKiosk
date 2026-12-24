@@ -1,0 +1,320 @@
+//! Runs the session against a real, headless Chromium. Needs `FLK_TEST_BROWSER`, see tests/browser.sh.
+use flk::net::Link;
+use flk::page::State;
+use flk::session::{run, Control, Options};
+use flk::status::Lang;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot};
+
+type Pages = Arc<Mutex<HashMap<&'static str, (u16, String)>>>;
+
+/// Small web server. Unknown paths drop the connection without an answer.
+struct Server {
+    port: u16,
+    pages: Pages,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Server {
+    async fn on(port: u16) -> Self {
+        let listener = TcpListener::bind(("0.0.0.0", port)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pages = Pages::default();
+        let shared = pages.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let pages = shared.clone();
+                tokio::spawn(async move {
+                    let mut request = vec![0; 8192];
+                    let n = stream.read(&mut request).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&request[..n]).into_owned();
+                    let path = text.split(' ').nth(1).unwrap_or("").split('?').next().unwrap_or("").to_string();
+                    let page = pages.lock().unwrap().get(path.as_str()).cloned();
+                    if let Some((code, body)) = page {
+                        let head = format!(
+                            "HTTP/1.1 {code} X\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all((head + &body).as_bytes()).await;
+                    }
+                });
+            }
+        });
+        Server { port, pages, task }
+    }
+    async fn new() -> Self {
+        Self::on(0).await
+    }
+    fn set(&self, path: &'static str, code: u16, body: &str) -> String {
+        self.pages.lock().unwrap().insert(path, (code, body.into()));
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+    async fn stop(self) {
+        self.task.abort();
+        let _ = self.task.await;
+    }
+}
+
+struct Kiosk {
+    control: mpsc::Sender<Control>,
+    task: tokio::task::JoinHandle<anyhow::Result<()>>,
+    profile: PathBuf,
+}
+
+fn links() -> Vec<Link> {
+    vec![Link {
+        wireless: false,
+        address: Some("192.168.1.50".into()),
+    }]
+}
+
+impl Kiosk {
+    fn start(name: &str, url: Option<String>) -> Self {
+        let profile = std::env::temp_dir().join(format!("flk-test-{name}"));
+        let options = Options {
+            url,
+            device_id: "FLK-A1B2C3".into(),
+            lang: Lang::En,
+            hide_av1: true,
+            profile: profile.clone(),
+            browser: std::env::var("FLK_TEST_BROWSER").expect("FLK_TEST_BROWSER is the path of Chromium"),
+            extra_args: vec!["--headless=new".into()],
+            links,
+        };
+        let (control, requests) = mpsc::channel(8);
+        Kiosk {
+            control,
+            task: tokio::spawn(run(options, requests)),
+            profile,
+        }
+    }
+    async fn eval(&self, script: &str) -> Value {
+        let (tx, rx) = oneshot::channel();
+        self.control.send(Control::Evaluate(script.into(), tx)).await.unwrap();
+        rx.await.unwrap_or_default()
+    }
+    async fn state(&self) -> State {
+        let (tx, rx) = oneshot::channel();
+        self.control.send(Control::State(tx)).await.unwrap();
+        rx.await.unwrap_or(State::None)
+    }
+    /// Waits until the script returns true.
+    async fn until(&self, script: &str) {
+        let start = Instant::now();
+        while self.eval(script).await != true {
+            if start.elapsed() > Duration::from_secs(15) {
+                let page = self.eval("location.href + ' ' + document.body.innerText").await;
+                panic!("{script} stays false, state {:?}, page {page}", self.state().await);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    async fn shows(&self, text: &str) {
+        self.until(&format!(
+            "!!document.body && document.body.innerText.includes({})",
+            serde_json::json!(text)
+        ))
+        .await;
+    }
+    async fn quit(self) {
+        self.control.send(Control::Quit).await.unwrap();
+        self.task.await.unwrap().unwrap();
+    }
+}
+
+async fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port()
+}
+
+#[tokio::test]
+async fn without_a_page_the_device_introduces_itself() {
+    let k = Kiosk::start("none", None);
+    for text in ["FLK-A1B2C3", "192.168.1.50", "No page configured"] {
+        k.shows(text).await;
+    }
+    assert_eq!(k.state().await, State::None);
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn a_refused_connection_shows_the_status_screen_until_the_page_answers() {
+    let port = free_port().await;
+    let k = Kiosk::start("refused", Some(format!("http://127.0.0.1:{port}/")));
+    k.shows("Page not reachable").await;
+    k.shows("does not answer").await;
+    let server = Server::on(port).await;
+    server.set("/", 200, "hello page");
+    k.shows("hello page").await;
+    assert_eq!(k.state().await, State::Ok);
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn an_unknown_host_is_named() {
+    let k = Kiosk::start("dns", Some("http://no-such-host.test/secret".into()));
+    k.shows("no-such-host.test is not known").await;
+    assert_eq!(k.eval("location.host").await, "flk.invalid");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn server_errors_are_replaced_but_not_found_is_delivered() {
+    let server = Server::new().await;
+    let url = server.set("/", 503, "raw server error");
+    let k = Kiosk::start("http", Some(url));
+    k.shows("reports an error (HTTP 503)").await;
+    server.set("/", 404, "custom not found page");
+    k.shows("custom not found page").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn an_invalid_certificate_shows_the_status_screen() {
+    let port = free_port().await;
+    let dir = std::env::temp_dir().join("flk-test-tls");
+    std::fs::create_dir_all(&dir).unwrap();
+    let make = "openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=localhost 2>/dev/null";
+    assert!(std::process::Command::new("sh")
+        .args(["-c", make])
+        .current_dir(&dir)
+        .status()
+        .unwrap()
+        .success());
+    let mut tls = std::process::Command::new("openssl")
+        .args([
+            "s_server",
+            "-quiet",
+            "-www",
+            "-key",
+            "k.pem",
+            "-cert",
+            "c.pem",
+            "-accept",
+            &port.to_string(),
+        ])
+        .current_dir(&dir)
+        .spawn()
+        .unwrap();
+    let k = Kiosk::start("cert", Some(format!("https://127.0.0.1:{port}/")));
+    k.shows("No secure connection to 127.0.0.1").await;
+    assert_eq!(k.eval("location.host").await, "flk.invalid");
+    k.quit().await;
+    let _ = (tls.kill(), tls.wait());
+}
+
+#[tokio::test]
+async fn a_running_page_survives_a_failed_reload_and_comes_back() {
+    let server = Server::new().await;
+    let port = server.port;
+    let url = server.set("/", 200, "first version");
+    let k = Kiosk::start("reload", Some(url));
+    k.shows("first version").await;
+    server.stop().await;
+    k.eval("window.kept = true; location.reload()").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(k.eval("window.kept").await, true, "the old document is still running");
+    assert_eq!(k.state().await, State::Ok);
+    let server = Server::on(port).await;
+    server.set("/", 200, "second version");
+    k.shows("second version").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn a_dead_link_changes_nothing() {
+    let server = Server::new().await;
+    let url = server.set("/", 200, "start");
+    let dead = free_port().await;
+    let k = Kiosk::start("link", Some(url));
+    k.shows("start").await;
+    k.eval(&format!("location.href = 'http://127.0.0.1:{dead}/'")).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    k.shows("start").await;
+    assert_eq!(k.state().await, State::Ok);
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn failing_frames_stay_black_also_inside_other_sites() {
+    let server = Server::new().await;
+    // A frame of the same site is readable for the page, an error page of the browser is not.
+    let probe = "<iframe id=f src=/drop></iframe><script>f.onload = () => { let r = 'error page'; \
+                 try { r = 'black ' + f.contentDocument.body.childElementCount } catch (e) {} parent.postMessage(r, '*') }</script>";
+    server.set("/inner", 200, probe);
+    let outer = format!(
+        "outer<script>window.got = []; onmessage = e => got.push(e.data)</script>{probe}<iframe src='http://localhost:{}/inner'></iframe>",
+        server.port
+    );
+    let k = Kiosk::start("frames", Some(server.set("/", 200, &outer)));
+    k.until("window.got && got.length === 2").await;
+    assert_eq!(k.eval("got.join()").await, "black 0,black 0");
+    k.shows("outer").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn new_windows_open_in_the_existing_one() {
+    let server = Server::new().await;
+    server.set("/next", 200, "second page");
+    let k = Kiosk::start("popup", Some(server.set("/", 200, "start")));
+    k.shows("start").await;
+    k.eval("window.open('/next', '_blank'); 1").await;
+    k.shows("second page").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn sound_needs_no_touch_and_av1_is_hidden_everywhere() {
+    let server = Server::new().await;
+    let probe = "<script>const t = c => MediaSource.isTypeSupported('video/webm; codecs=\"' + c + '\"');\
+                 parent.postMessage([t('av01.0.05M.08'), t('vp9')].join(), '*')</script>";
+    server.set("/inner", 200, probe);
+    let page = format!(
+        "<script>window.got = []; onmessage = e => got.push(e.data)</script>{probe}<iframe src='http://localhost:{}/inner'></iframe>",
+        server.port
+    );
+    let k = Kiosk::start("media", Some(server.set("/", 200, &page)));
+    k.until("window.got && got.length === 2").await;
+    assert_eq!(k.eval("got.join(' ')").await, "false,true false,true");
+    assert_eq!(k.eval("new AudioContext().state").await, "running");
+    let menu = "!document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))";
+    assert_eq!(k.eval(menu).await, true, "the browser menu stays closed");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn a_crashed_page_is_opened_again() {
+    let server = Server::new().await;
+    let k = Kiosk::start("crash", Some(server.set("/", 200, "alive")));
+    k.shows("alive").await;
+    k.eval("window.old = true").await;
+    let kill = format!("pkill -KILL -f 'type=renderer.*{}'", k.profile.display());
+    assert!(std::process::Command::new("sh").args(["-c", &kill]).status().is_ok());
+    k.until("document.body && document.body.innerText.includes('alive') && !window.old")
+        .await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn logins_survive_a_restart() {
+    let server = Server::new().await;
+    let url = server.set("/", 200, "login");
+    let k = Kiosk::start("login", Some(url.clone()));
+    k.shows("login").await;
+    k.eval("document.cookie = 'lasting=1; max-age=99999'; document.cookie = 'session=1'; localStorage.pairing = 'abc'")
+        .await;
+    k.quit().await;
+    let k = Kiosk::start("login", Some(url));
+    k.shows("login").await;
+    let kept = k
+        .eval("[document.cookie.includes('lasting=1'), document.cookie.includes('session=1'), localStorage.pairing].join()")
+        .await;
+    assert_eq!(kept, "true,true,abc");
+    k.quit().await;
+}
