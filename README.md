@@ -127,3 +127,11 @@ Notes:
 - `display_on` and `display_off` apply until the schedule switches, `display_power` or `schedule` changes, or the device restarts.
 - `days` (0 = Monday) is the day on which the dark window starts. Friday 22:00 to 06:00 therefore ends early on Saturday.
 - `rotation` matches a monitor that is turned clockwise. `resolution` only takes effect if the display offers that mode. The refresh rate is only used in `wayland-osk` mode.
+
+## License
+
+Copyright (C) 2026 RayTrunk
+
+FLK, including the management server, is free software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). It comes without any warranty. If you run a modified version of the server for others over a network, you have to offer them its source code.
+
+Debian and the packages installed with FLK keep their own licenses.
