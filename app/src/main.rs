@@ -1,7 +1,7 @@
 use anyhow::{bail, Result};
 use flk::config::{Config, CONF_PATH};
 use flk::session::{self, Control};
-use flk::{codecs, net, status::Lang};
+use flk::{codecs, net, outputs, status::Lang};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -39,16 +39,20 @@ async fn run_session() -> Result<()> {
     let conf = std::env::var("FLK_CONF").unwrap_or(CONF_PATH.into());
     let config = Config::load(Path::new(&conf));
     apply_display(&config).await;
-    tokio::spawn(apply_sound(config.volume, config.muted));
+    tokio::spawn(keep_sound(config.volume, config.muted));
 
     let home = PathBuf::from(std::env::var("HOME").unwrap_or("/home/kiosk".into()));
+    let mut extra_args = vec!["--ozone-platform=wayland".into()];
+    if config.muted {
+        extra_args.push("--mute-audio".into());
+    }
     let options = session::Options {
         device_id: device_id(),
         lang: Lang::from_locale(&locale()),
         hide_av1: codecs::hide_av1(config.av1, output("vainfo", &["--display", "drm"]).await.as_deref()),
         profile: home.join("chromium"),
         browser: "/usr/bin/chromium".into(),
-        extra_args: vec!["--ozone-platform=wayland".into()],
+        extra_args,
         links: net::links,
         url: config.url,
     };
@@ -63,7 +67,19 @@ async fn run_session() -> Result<()> {
         // Keeps the channel open, a closed one would also end the session.
         std::future::pending::<()>().await;
     });
+    wait_for_display().await;
     session::run(options, requests).await
+}
+
+/// Without any display Chromium opens no window and keeps two CPU cores half busy. This matters
+/// only at the start, a running browser copes with a display that is removed.
+async fn wait_for_display() {
+    while let Some(outputs) = output("swaymsg", &["-t", "get_outputs", "-r"]).await {
+        if outputs::has_display(&outputs) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }
 
 /// Returns when sway is gone. systemd does not end this process with the service, because the
@@ -119,16 +135,20 @@ async fn apply_display(config: &Config) {
     }
 }
 
-/// The sound server starts at about the same time, so this tries for a while.
-async fn apply_sound(volume: u8, muted: bool) {
+/// Applies the setting again and again: the sound server starts at about the same time, and the
+/// output of a display refuses it until that display is plugged in. `--mute-audio` covers the gap.
+async fn keep_sound(volume: u8, muted: bool) {
     let (level, mute) = (format!("{volume}%"), if muted { "1" } else { "0" });
-    for _ in 0..30 {
-        let set = output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", mute]).await.is_some()
-            && output("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &level]).await.is_some();
-        if set {
-            return;
+    loop {
+        let status = output("wpctl", &["status"]).await.unwrap_or_default();
+        for sink in outputs::sinks(&status) {
+            if sink.muted != muted {
+                output("wpctl", &["set-mute", &sink.id, mute]).await;
+            }
+            if sink.volume != volume {
+                output("wpctl", &["set-volume", &sink.id, &level]).await;
+            }
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
-    eprintln!("[flk] No sound output found");
 }
