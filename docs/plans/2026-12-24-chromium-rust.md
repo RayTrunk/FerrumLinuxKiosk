@@ -1,6 +1,6 @@
 # FLK rebuild: Chromium and one Rust binary
 
-Status: **approved by the owner on 2026-12-24**. No code exists yet.
+Status: **approved by the owner on 2026-12-24**. Phase 1 is implemented and passed in a VM, the checks on the test device are open.
 
 ## 1. Why
 
@@ -271,8 +271,8 @@ Then the test device runs for 7 days. Target: no manual intervention, no browser
 
 ### Checks to do first in phase 1
 These could change details, but not the design:
-1. Certificate errors: does the status screen appear without a visible flash?
-2. Does the policy against developer tools leave control over the pipe intact? If not, the shortcuts are blocked in sway.
+1. Certificate errors: does the status screen appear without a visible flash? *Yes. Chromium reports them as a general failure, so the screen says "no secure connection".*
+2. Does the policy against developer tools leave control over the pipe intact? If not, the shortcuts are blocked in sway. *It does not, so sway blocks them.*
 3. Does sway's direction of rotation match the current meaning of `rotation`?
 4. Does Google accept a login in this controlled browser? Google blocks browsers that it considers automated.
 

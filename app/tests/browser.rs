@@ -302,6 +302,20 @@ async fn a_crashed_page_is_opened_again() {
 }
 
 #[tokio::test]
+async fn a_second_session_waits_for_the_first() {
+    let server = Server::new().await;
+    let url = server.set("/", 200, "page");
+    let first = Kiosk::start("lock", Some(url.clone()));
+    first.shows("page").await;
+    let second = Kiosk::start("lock", Some(url));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    first.shows("page").await;
+    first.quit().await;
+    second.shows("page").await;
+    second.quit().await;
+}
+
+#[tokio::test]
 async fn logins_survive_a_restart() {
     let server = Server::new().await;
     let url = server.set("/", 200, "login");

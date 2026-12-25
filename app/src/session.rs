@@ -4,11 +4,12 @@ use crate::codecs::HIDE_AV1;
 use crate::net::Link;
 use crate::page::{judge, Page, State, Verdict};
 use crate::status::{self, Lang, View};
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -102,7 +103,11 @@ pub fn arguments(options: &Options) -> Vec<String> {
 
 /// Runs until `Control::Quit`, starting the browser again whenever it ends.
 pub async fn run(options: Options, mut control: mpsc::Receiver<Control>) -> Result<()> {
+    let _lock = lock(&options.profile).await?;
     loop {
+        // Chromium would bring back its last window, which is not in kiosk mode. The policy
+        // RestoreOnStartup stays, because it also keeps session cookies.
+        let _ = std::fs::remove_dir_all(options.profile.join("Default/Sessions"));
         // A lock left by a power cut or a changed host name would only show an error dialog.
         for name in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
             let _ = std::fs::remove_file(options.profile.join(name));
@@ -114,6 +119,18 @@ pub async fn run(options: Options, mut control: mpsc::Receiver<Control>) -> Resu
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+/// Waits until an earlier session has closed its browser, two of them must not share a profile.
+async fn lock(profile: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(profile)?;
+    let file = std::fs::File::create(profile.join("flk.lock"))?;
+    let start = Instant::now();
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        ensure!(start.elapsed() < Duration::from_secs(20), "another session is still running");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(file)
 }
 
 async fn browser(options: &Options, control: &mut mpsc::Receiver<Control>) -> Result<End> {

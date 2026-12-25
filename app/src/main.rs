@@ -4,6 +4,8 @@ use flk::session::{self, Control};
 use flk::{codecs, net, status::Lang};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc;
@@ -53,12 +55,27 @@ async fn run_session() -> Result<()> {
     let (control, requests) = mpsc::channel(1);
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::spawn(async move {
-        terminate.recv().await;
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = compositor_ended() => {}
+        }
         let _ = control.send(Control::Quit).await;
         // Keeps the channel open, a closed one would also end the session.
         std::future::pending::<()>().await;
     });
     session::run(options, requests).await
+}
+
+/// Returns when sway is gone. systemd does not end this process with the service, because the
+/// login session puts it into a scope of its own.
+async fn compositor_ended() {
+    if let Ok(path) = std::env::var("SWAYSOCK") {
+        if let Ok(mut socket) = UnixStream::connect(path).await {
+            let _ = socket.read(&mut [0; 16]).await;
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 fn device_id() -> String {

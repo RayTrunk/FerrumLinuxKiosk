@@ -1,6 +1,6 @@
 # FLK – Ferrum Linux Kiosk
 
-Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web player in **Cog (WPE WebKit)**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and **multi-tenant remote management over MQTT/HTTPS**.
+Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web page in **Chromium**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and **multi-tenant remote management over MQTT/HTTPS**.
 
 ![FLK boot logo](assets/flk-boot-logo.svg)
 
@@ -8,8 +8,8 @@ Minimal **x86 digital signage kiosk OS** that survives power loss. It is based o
 
 | Feature | Implementation |
 |---|---|
-| **Player engine** | Cog (WPE WebKit) + GStreamer + VA-API (Intel/AMD), shows the page set in `PLAYER_URL` |
-| **Modes (config file or MQTT)** | `MODE=drm` (signage only, no compositor) / `MODE=wayland-osk` (Weston + built-in on-screen keyboard) |
+| **Browser** | Chromium on sway with VA-API (Intel/AMD), controlled by `flk session`. Shows the page set in `PLAYER_URL`, or the device ID and IP address if there is none |
+| **Previous browser** | `ENGINE=cog`: Cog (WPE WebKit) with `MODE=drm` or `MODE=wayland-osk` (Weston + on-screen keyboard) |
 | **Device naming** | Automatic: `FLK-<last 6 hex digits of the MAC>` (`flk-identity.service`) |
 | **Power loss protection** | Read-only root filesystem with `overlayfs` (upper layer in RAM), persistent `/data` partition |
 | **Watchdogs** | Hardware watchdog (`RuntimeWatchdogSec=30s`) + `systemd` auto-restart + `flk-agent` `sd_notify` |
@@ -39,6 +39,7 @@ ferrum-linux-kiosk/
 │   └── usr/share/
 │       ├── flk/fallback/index.html   # Local FLK fallback screen for network outages
 │       └── plymouth/themes/flk/      # Silent boot splash theme
+├── app/                              # Rust: browser session and status screen
 ├── agent/flk_agent/                  # Python agent (MQTT over TLS, display schedule, telemetry)
 ├── server/
 │   ├── docker-compose.yml            # Mosquitto (TLS + ACL) + FastAPI management API
@@ -53,12 +54,15 @@ ferrum-linux-kiosk/
 
 ### 1. Build the bootable auto-install ISO (on a Linux build host)
 ```bash
+# Once: https://rustup.rs and rustup target add x86_64-unknown-linux-musl
+./app/build.sh
 sudo apt install -y xorriso cpio gzip rsync
 chmod +x installer/build-iso.sh installer/install.sh
 ./installer/build-iso.sh /path/to/debian-13-netinst-amd64.iso
 ```
 Before a production build:
-- Set `PLAYER_URL` in `rootfs/etc/flk/flk.conf` to your player page. The default is a placeholder, with which the kiosk only shows the fallback screen.
+- Set `PLAYER_URL` in `rootfs/etc/flk/flk.conf` to your page. If it stays empty, the kiosk shows its ID and IP address.
+- Sound is off by default. Set `MUTED="false"` there to switch it on.
 - Replace the placeholder `!LOCKED!` in `installer/preseed.cfg` with a real SHA-512 hash (`mkpasswd -m sha-512`).
 
 The installer uses German regional settings (locale, keyboard, time zone Europe/Berlin). Change them in `installer/preseed.cfg` if needed.
@@ -94,6 +98,8 @@ The API speaks unencrypted HTTP on port 8080. Put a reverse proxy with TLS in fr
 ```bash
 sudo apt install -y python3-pytest python3-paho-mqtt python3-psutil python3-fastapi python3-httpx shellcheck
 python3 -m pytest tests
+(cd app && cargo test --lib)
+./tests/browser.sh     # with real Chromium, needs Docker
 ```
 
 ### 5. Try it in QEMU on Windows
