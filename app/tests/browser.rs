@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 type Pages = Arc<Mutex<HashMap<&'static str, (u16, String)>>>;
 
@@ -79,6 +79,7 @@ impl Kiosk {
         let profile = std::env::temp_dir().join(format!("flk-test-{name}"));
         let options = Options {
             url,
+            state: watch::channel(State::Connecting).0,
             device_id: "FLK-A1B2C3".into(),
             lang: Lang::En,
             hide_av1: true,
@@ -121,6 +122,11 @@ impl Kiosk {
             serde_json::json!(text)
         ))
         .await;
+    }
+    async fn reload(&self) -> bool {
+        let (tx, rx) = oneshot::channel();
+        self.control.send(Control::Reload(tx)).await.unwrap();
+        rx.await.unwrap()
     }
     async fn quit(self) {
         self.control.send(Control::Quit).await.unwrap();
@@ -330,5 +336,51 @@ async fn logins_survive_a_restart() {
         .eval("[document.cookie.includes('lasting=1'), document.cookie.includes('session=1'), localStorage.pairing].join()")
         .await;
     assert_eq!(kept, "true,true,abc");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_address_changes_without_a_restart() {
+    let server = Server::new().await;
+    let first = server.set("/", 200, "first page");
+    let second = server.set("/second", 200, "second page");
+    let k = Kiosk::start("url", Some(first));
+    k.shows("first page").await;
+    k.control.send(Control::Url(Some(second))).await.unwrap();
+    k.shows("second page").await;
+    k.control.send(Control::Url(None)).await.unwrap();
+    k.shows("No page configured").await;
+    assert!(!k.reload().await, "there is nothing to reload");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn reload_and_restart_bring_the_new_content() {
+    let server = Server::new().await;
+    let k = Kiosk::start("renew", Some(server.set("/", 200, "old")));
+    k.shows("old").await;
+    server.set("/", 200, "new");
+    assert!(k.reload().await);
+    k.shows("new").await;
+    server.set("/", 200, "newest");
+    k.control.send(Control::RestartBrowser).await.unwrap();
+    k.shows("newest").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn identify_appears_above_the_page_and_goes_away() {
+    let server = Server::new().await;
+    let policy = "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; script-src 'unsafe-inline'\">page";
+    let k = Kiosk::start("identify", Some(server.set("/", 200, policy)));
+    k.shows("page").await;
+    k.control.send(Control::Identify(2)).await.unwrap();
+    k.until("(e => !!e && e.matches(':popover-open') && e.offsetHeight > 50 && e.offsetWidth === innerWidth)(document.getElementById('flk-identify'))")
+        .await;
+    let content = k
+        .eval("document.getElementById('flk-identify').shadowRoot === null && !document.body.innerText.includes('FLK')")
+        .await;
+    assert_eq!(content, true, "the page cannot read it");
+    k.until("!document.getElementById('flk-identify')").await;
     k.quit().await;
 }

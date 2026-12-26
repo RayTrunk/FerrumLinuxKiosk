@@ -16,6 +16,10 @@ for arg in "$@"; do
   esac
 done
 
+if [[ ! -f "${REPO_ROOT}/dist/flk" ]]; then
+  echo "[FLK] dist/flk is missing, run app/build.sh first." >&2
+  exit 1
+fi
 echo "[FLK] Starting Ferrum Linux Kiosk installation..."
 
 # 1. Install packages when not called from preseed late_command
@@ -34,7 +38,7 @@ if [[ "${FROM_INSTALLER}" -eq 0 ]]; then
     weston wvkbd \
     plymouth plymouth-themes librsvg2-bin \
     fonts-b612 fonts-dejavu-core fonts-noto-color-emoji \
-    python3 python3-paho-mqtt python3-requests python3-yaml python3-psutil \
+    python3 \
     ddcutil v4l-utils smartmontools zram-tools \
     network-manager wpasupplicant \
     watchdog
@@ -65,15 +69,11 @@ fi
 rm -f /etc/flk/flk.conf
 ln -sf /data/config/flk.conf /etc/flk/flk.conf
 
-# 6. Install flk-agent
-mkdir -p /opt/flk-agent
-cp -R --no-preserve=mode,ownership "${REPO_ROOT}/agent/." /opt/flk-agent/
-
-if [[ -f "${REPO_ROOT}/dist/flk" ]]; then
-  install -Dm755 "${REPO_ROOT}/dist/flk" /usr/lib/flk/flk
-else
-  echo "[FLK] Warning: dist/flk is missing (run app/build.sh), the kiosk will use Cog."
-fi
+# 6. Install the flk program
+install -Dm755 "${REPO_ROOT}/dist/flk" /usr/lib/flk/flk
+ln -sf /usr/lib/flk/flk /usr/local/sbin/flk
+# Parts of older versions that flk replaces
+rm -rf /opt/flk-agent /usr/local/sbin/flk-display-ctl
 
 # 7. Render FLK boot logo SVG -> PNG for Plymouth & fallback screen
 cp "${REPO_ROOT}/assets/flk-boot-logo.svg" /usr/share/flk/fallback/flk-boot-logo.svg

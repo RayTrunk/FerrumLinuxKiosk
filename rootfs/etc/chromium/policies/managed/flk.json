@@ -10,7 +10,6 @@
   "DownloadRestrictions": 3,
   "ExtensionInstallBlocklist": ["*"],
   "MetricsReportingEnabled": false,
-  "PasswordManagerEnabled": true,
   "PrintingEnabled": false,
   "PromotionsEnabled": false,
   "RestoreOnStartup": 1,

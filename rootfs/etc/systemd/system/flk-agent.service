@@ -1,13 +1,15 @@
 [Unit]
-Description=FLK Multi-Tenant Management & Watchdog Agent (MQTT/HTTPS)
-After=flk-identity.service network-online.target chrony.service
-Wants=network-online.target
+Description=FLK - Management agent (settings, schedule, remote control)
+After=flk-identity.service
+# Keep restarting forever, an unattended device has nobody to reset the unit.
+StartLimitIntervalSec=0
 
 [Service]
-Type=simple
-ExecStart=/usr/bin/python3 -m flk_agent.main
-WorkingDirectory=/opt/flk-agent
-Environment=PYTHONPATH=/opt/flk-agent
+Type=notify
+ExecStart=/usr/lib/flk/flk agent
+RuntimeDirectory=flk
+# Commands such as display_off survive a restart of the agent.
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5
 WatchdogSec=60s

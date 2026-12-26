@@ -1,62 +1,77 @@
 use anyhow::{bail, Result};
-use flk::config::{Config, CONF_PATH};
+use flk::config::{Config, Power, CONF_PATH};
+use flk::hardware::{self, output};
+use flk::link::Link;
+use flk::page::State;
 use flk::session::{self, Control};
-use flk::{codecs, net, outputs, status::Lang};
+use flk::settings::Settings;
+use flk::{agent, codecs, ctl, net, outputs, status::Lang, wire};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
-use tokio::process::Command;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
-fn main() -> Result<()> {
-    match std::env::args().nth(1).as_deref() {
-        Some("session") => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(run_session()),
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("session") => run_session().await,
+        Some("agent") => agent::run(agent::Options::device()).await,
+        Some("ctl") => {
+            if !ctl::run(&args[1..]).await? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => bail!("Usage: flk session | flk --version"),
+        _ => bail!("Usage: flk session | flk agent | flk ctl ... | flk --version"),
     }
-}
-
-/// Runs a tool and returns its output if it succeeded within 5 seconds.
-async fn output(program: &str, args: &[&str]) -> Option<String> {
-    let run = Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let out = tokio::time::timeout(Duration::from_secs(5), run).await.ok()?.ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 async fn run_session() -> Result<()> {
     let conf = std::env::var("FLK_CONF").unwrap_or(CONF_PATH.into());
     let config = Config::load(Path::new(&conf));
-    apply_display(&config).await;
-    tokio::spawn(keep_sound(config.volume, config.muted));
+    // Until the agent answers, a display with a schedule stays on.
+    let settings = Settings::new(&config, config.power != Power::Off);
+    let gpu = output("vainfo", &["--display", "drm"]).await;
+    let version = output("/usr/bin/chromium", &["--version"]).await.unwrap_or_default();
+
+    let (control, requests) = mpsc::channel(16);
+    let (settings_out, settings_in) = watch::channel((0, settings.clone()));
+    let (reports_out, reports) = watch::channel(hardware::Report::default());
+    let (pages_out, pages) = watch::channel(State::Connecting);
+    let (keys_out, keys) = mpsc::channel(8);
 
     let home = PathBuf::from(std::env::var("HOME").unwrap_or("/home/kiosk".into()));
-    let mut extra_args = vec!["--ozone-platform=wayland".into()];
-    if config.muted {
-        extra_args.push("--mute-audio".into());
-    }
     let options = session::Options {
         device_id: device_id(),
         lang: Lang::from_locale(&locale()),
-        hide_av1: codecs::hide_av1(config.av1, output("vainfo", &["--display", "drm"]).await.as_deref()),
+        hide_av1: codecs::hide_av1(settings.av1, gpu.as_deref()),
         profile: home.join("chromium"),
         browser: "/usr/bin/chromium".into(),
-        extra_args,
+        extra_args: vec!["--ozone-platform=wayland".into()],
         links: net::links,
-        url: config.url,
+        url: settings.url,
+        state: pages_out,
     };
-    let (control, requests) = mpsc::channel(1);
+    tokio::spawn(hardware::keep(settings_in.clone(), reports_out, keys_out));
+    tokio::spawn(follow_settings(settings_in, control.clone(), gpu));
+    let link = Link {
+        socket: wire::SOCKET.into(),
+        settings: settings_out,
+        control: control.clone(),
+        reports,
+        pages,
+        keys,
+        browser_version: version.split(" built").next().unwrap_or("").trim().into(),
+    };
+    tokio::spawn(link.run());
+
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::spawn(async move {
         tokio::select! {
@@ -71,10 +86,22 @@ async fn run_session() -> Result<()> {
     session::run(options, requests).await
 }
 
+/// Passes on the settings that concern the browser, which ignores those that are not new.
+async fn follow_settings(mut settings: watch::Receiver<(u64, Settings)>, control: mpsc::Sender<Control>, gpu: Option<String>) {
+    while settings.changed().await.is_ok() {
+        let (url, av1) = {
+            let (_, settings) = &*settings.borrow_and_update();
+            (settings.url.clone(), settings.av1)
+        };
+        let _ = control.send(Control::Url(url)).await;
+        let _ = control.send(Control::HideAv1(codecs::hide_av1(av1, gpu.as_deref()))).await;
+    }
+}
+
 /// Without any display Chromium opens no window and keeps two CPU cores half busy. This matters
 /// only at the start, a running browser copes with a display that is removed.
 async fn wait_for_display() {
-    while let Some(outputs) = output("swaymsg", &["-t", "get_outputs", "-r"]).await {
+    while let Some(outputs) = hardware::displays().await {
         if outputs::has_display(&outputs) {
             return;
         }
@@ -113,42 +140,4 @@ fn locale() -> String {
         .filter(|l| !l.is_empty() && !l.starts_with("C"))
         .or_else(system)
         .unwrap_or_default()
-}
-
-async fn apply_display(config: &Config) {
-    let transform = if config.rotation == 0 {
-        "normal".into()
-    } else {
-        config.rotation.to_string()
-    };
-    let mut commands = vec![format!("output * transform {transform}")];
-    if let Some(mode) = &config.resolution {
-        commands.push(format!(
-            "output * mode {}Hz",
-            if mode.contains('@') { mode.clone() } else { format!("{mode}@60") }
-        ));
-    }
-    for command in commands {
-        if output("swaymsg", &[&command]).await.is_none() {
-            eprintln!("[flk] The display does not accept: {command}");
-        }
-    }
-}
-
-/// Applies the setting again and again: the sound server starts at about the same time, and the
-/// output of a display refuses it until that display is plugged in. `--mute-audio` covers the gap.
-async fn keep_sound(volume: u8, muted: bool) {
-    let (level, mute) = (format!("{volume}%"), if muted { "1" } else { "0" });
-    loop {
-        let status = output("wpctl", &["status"]).await.unwrap_or_default();
-        for sink in outputs::sinks(&status) {
-            if sink.muted != muted {
-                output("wpctl", &["set-mute", &sink.id, mute]).await;
-            }
-            if sink.volume != volume {
-                output("wpctl", &["set-volume", &sink.id, &level]).await;
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(5)).await;
-    }
 }

@@ -14,19 +14,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// Never leaves the device: every request to it is answered by `flk`.
 const STATUS_URL: &str = "http://flk.invalid/";
 const BLACK_PAGE: &str = "<!DOCTYPE html><style>html{background:#000}</style>";
 /// The menu leads to developer tools and other pages. Pages can still react to the right button.
 const NO_CONTEXT_MENU: &str = "addEventListener('contextmenu', e => e.preventDefault(), true)";
+/// Shows the device over the page. The page can neither read nor change it.
+const IDENTIFY: &str = include_str!("identify.js");
 const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(5 * 60);
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
 pub struct Options {
     pub url: Option<String>,
+    /// What the screen shows, for everybody who wants to know.
+    pub state: watch::Sender<State>,
     pub device_id: String,
     pub lang: Lang,
     pub hide_av1: bool,
@@ -41,6 +45,14 @@ pub enum Control {
     State(oneshot::Sender<State>),
     /// Evaluates a script in the current page.
     Evaluate(String, oneshot::Sender<Value>),
+    Url(Option<String>),
+    /// Restarts the browser if this is new.
+    HideAv1(bool),
+    /// Loads the page again, or tries it at once if it is not on screen. False without a page.
+    Reload(oneshot::Sender<bool>),
+    RestartBrowser,
+    /// Shows the device ID and the addresses over the page for some seconds.
+    Identify(u64),
     /// Closes the browser and ends the session.
     Quit,
 }
@@ -51,7 +63,7 @@ enum End {
 }
 
 struct Session<'a> {
-    options: &'a Options,
+    options: &'a mut Options,
     cdp: Cdp,
     started: Instant,
     /// Session and target ID of the only window.
@@ -102,7 +114,7 @@ pub fn arguments(options: &Options) -> Vec<String> {
 }
 
 /// Runs until `Control::Quit`, starting the browser again whenever it ends.
-pub async fn run(options: Options, mut control: mpsc::Receiver<Control>) -> Result<()> {
+pub async fn run(mut options: Options, mut control: mpsc::Receiver<Control>) -> Result<()> {
     let _lock = lock(&options.profile).await?;
     loop {
         // Chromium would bring back its last window, which is not in kiosk mode. The policy
@@ -112,7 +124,7 @@ pub async fn run(options: Options, mut control: mpsc::Receiver<Control>) -> Resu
         for name in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
             let _ = std::fs::remove_file(options.profile.join(name));
         }
-        match browser(&options, &mut control).await {
+        match browser(&mut options, &mut control).await {
             Ok(End::Quit) => return Ok(()),
             Ok(End::Restart(reason)) => eprintln!("[flk] Restarting the browser: {reason}"),
             Err(error) => eprintln!("[flk] Browser failed: {error:#}"),
@@ -133,18 +145,19 @@ async fn lock(profile: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
-async fn browser(options: &Options, control: &mut mpsc::Receiver<Control>) -> Result<End> {
+async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -> Result<End> {
     let mut command = Command::new(&options.browser);
     command.args(arguments(options));
     let (mut child, cdp, mut events) = Cdp::launch(command)?;
     let links = (options.links)();
     let online = links.iter().any(|l| l.address.is_some());
+    let page = Page::new(options.url.is_some(), online);
     let mut session = Session {
         options,
         cdp,
         started: Instant::now(),
         main: None,
-        page: Page::new(options.url.is_some(), online),
+        page,
         links,
         status_shown: false,
         status_body: String::new(),
@@ -173,9 +186,22 @@ async fn browser(options: &Options, control: &mut mpsc::Receiver<Control>) -> Re
             request = control.recv() => match request {
                 Some(Control::State(reply)) => { let _ = reply.send(session.page.state.clone()); None }
                 Some(Control::Evaluate(script, reply)) => { session.evaluate(script, reply); None }
+                Some(Control::Url(url)) => { session.set_url(url); None }
+                Some(Control::HideAv1(hide)) => {
+                    let new = std::mem::replace(&mut session.options.hide_av1, hide) != hide;
+                    new.then_some(End::Restart("the AV1 setting changed"))
+                }
+                Some(Control::Reload(reply)) => { let _ = reply.send(session.reload()); None }
+                Some(Control::RestartBrowser) => Some(End::Restart("requested")),
+                Some(Control::Identify(seconds)) => { session.identify(seconds); None }
                 Some(Control::Quit) | None => Some(End::Quit),
             },
         };
+        session.options.state.send_if_modified(|state| {
+            let new = *state != session.page.state;
+            state.clone_from(&session.page.state);
+            new
+        });
         if let Some(end) = end {
             break end;
         }
@@ -361,6 +387,10 @@ impl Session<'_> {
         let url = frame["url"].as_str().unwrap_or("");
         self.status_shown = url.starts_with(STATUS_URL);
         self.status_body.clear();
+        if self.status_shown && self.page.state == State::Ok {
+            // The old page finished loading while the address was being changed.
+            self.page.lost(self.now(), Duration::ZERO);
+        }
         if frame["unreachableUrl"].is_string() || url.starts_with("chrome-error:") {
             // `request` should have caught this. An error page must not stay on screen in any case.
             self.page.lost(self.now(), Duration::ZERO);
@@ -389,6 +419,42 @@ impl Session<'_> {
         self.page.lost(now, Duration::from_secs(1));
         self.navigate(STATUS_URL);
         None
+    }
+
+    fn set_url(&mut self, url: Option<String>) {
+        if self.options.url == url {
+            return;
+        }
+        self.options.url = url;
+        self.page = Page::new(self.options.url.is_some(), self.page.online());
+        self.wanted = None;
+        self.status_shown = false;
+        self.navigate(STATUS_URL);
+    }
+
+    fn reload(&mut self) -> bool {
+        match self.page.state {
+            State::None => return false,
+            State::Ok => self.cdp.send(self.main_session(), "Page.reload", json!({})),
+            _ => self.page.retry(self.now()),
+        }
+        true
+    }
+
+    fn identify(&self, seconds: u64) {
+        let Some((session, frame)) = self.main.clone() else { return };
+        let mut lines = vec![self.options.device_id.clone()];
+        lines.extend(self.links.iter().filter_map(|l| l.address.clone()));
+        let script = format!("({IDENTIFY})({}, {seconds})", json!(lines));
+        let cdp = self.cdp.clone();
+        tokio::spawn(async move {
+            // In a world of its own the page cannot replace the functions that the script uses.
+            let world = json!({"frameId": frame, "worldName": "flk"});
+            if let Ok(world) = cdp.call(&session, "Page.createIsolatedWorld", world).await {
+                let params = json!({"expression": script, "contextId": world["executionContextId"]});
+                cdp.send(&session, "Runtime.evaluate", params);
+            }
+        });
     }
 
     fn view(&self) -> View<'_> {

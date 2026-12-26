@@ -85,9 +85,15 @@ impl Page {
             self.opened = None;
         }
     }
-    pub fn network(&mut self, online: bool, now: Duration) {
-        if online && !self.online && self.next.is_some() {
+    /// Ends the waiting time after a failure.
+    pub fn retry(&mut self, now: Duration) {
+        if self.next.is_some() {
             self.next = Some(now);
+        }
+    }
+    pub fn network(&mut self, online: bool, now: Duration) {
+        if online && !self.online {
+            self.retry(now);
         }
         self.online = online;
     }

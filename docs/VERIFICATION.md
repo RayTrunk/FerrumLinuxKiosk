@@ -16,9 +16,16 @@
 ## Player, video & on-screen keyboard
 - [ ] The page from `PLAYER_URL` starts automatically in full screen
 - [ ] Hardware decoding is active (low CPU load with 1080p video)
-- [ ] HDMI audio works (if used)
+- [ ] HDMI audio works (if used): `flk ctl unmute`, `flk ctl set_volume 60`
+- [ ] A TV that is switched on later stays silent while the kiosk is muted
 - [ ] Switching to `MODE="wayland-osk"` starts Weston, and the keyboard opens on text focus
 - [ ] With the network cable unplugged, the local **FLK fallback screen** appears (or the player keeps running offline)
+
+## Display and sound control
+- [ ] `flk ctl display_off` sends the monitor to standby, `flk ctl display_on` wakes it up
+- [ ] With `display_off_method=black` the picture is black and the monitor stays on
+- [ ] With a CEC adapter, the TV goes to standby and comes back to the right input
+- [ ] `flk ctl set rotation=90` turns the picture to match a monitor turned clockwise
 
 ## Power loss, updates & watchdog
 - [ ] The player's pairing survives a **hard power loss** (pull the plug)

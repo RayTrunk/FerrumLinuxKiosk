@@ -1,0 +1,87 @@
+//! `flk ctl`: the same settings and commands as over the network, for root on the device.
+use crate::wire::{receive, send, Hello, SOCKET};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
+use tokio::io::BufReader;
+use tokio::net::UnixStream;
+
+pub const USAGE: &str = "Usage: flk ctl status
+       flk ctl set <setting>=<value> ...      for example: volume=30 muted=false rotation=90
+       flk ctl <command> [value]              for example: set_volume 30, volume_up 10, mute, unmute,
+         display_on, display_off, reload, restart_browser, identify 30, update_now, logs, ping, reboot";
+
+fn value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or(json!(text))
+}
+
+pub fn request(args: &[String]) -> Result<Hello> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    Ok(match words[..] {
+        ["status"] => Hello::Status,
+        ["set", ref pairs @ ..] if !pairs.is_empty() => {
+            let mut fields = Map::new();
+            for pair in pairs {
+                let (name, text) = pair.split_once('=').with_context(|| format!("{pair} has no value\n{USAGE}"))?;
+                fields.insert(name.into(), value(text));
+            }
+            Hello::Config(fields)
+        }
+        [action] if !matches!(action, "" | "set" | "help" | "--help" | "-h") => Hello::Command(json!({"action": action})),
+        [action, text] => {
+            let key = match action {
+                "set_volume" => "value",
+                "volume_up" | "volume_down" => "step",
+                "identify" => "seconds",
+                "update_now" => "scope",
+                _ => bail!("{action} takes no value\n{USAGE}"),
+            };
+            Hello::Command(json!({"action": action, key: value(text)}))
+        }
+        _ => bail!(USAGE),
+    })
+}
+
+/// Prints the answer. Returns whether the agent did what was asked.
+pub async fn run(args: &[String]) -> Result<bool> {
+    let request = request(args)?;
+    let stream = UnixStream::connect(SOCKET).await.context("flk-agent is not running")?;
+    let (reader, mut writer) = stream.into_split();
+    send(&mut writer, &request).await?;
+    let answer: Value = receive(&mut BufReader::new(reader)).await?.context("no answer from flk-agent")?;
+    match (&request, answer["detail"].as_str()) {
+        (Hello::Command(_), Some(detail)) => println!("{detail}"),
+        _ => println!("{}", serde_json::to_string_pretty(&answer)?),
+    }
+    Ok(answer["ok"] != false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Value> {
+        let args: Vec<String> = line.split(' ').map(Into::into).collect();
+        Ok(serde_json::to_value(request(&args)?)?)
+    }
+
+    #[test]
+    fn reads_the_command_line() {
+        assert_eq!(parse("status").unwrap(), json!("status"));
+        assert_eq!(parse("mute").unwrap(), json!({"command": {"action": "mute"}}));
+        assert_eq!(
+            parse("set_volume 30").unwrap(),
+            json!({"command": {"action": "set_volume", "value": 30}})
+        );
+        assert_eq!(
+            parse("update_now browser").unwrap(),
+            json!({"command": {"action": "update_now", "scope": "browser"}})
+        );
+        assert_eq!(
+            parse("set volume=30 muted=false player_url=https://a.example/?x=1 av1=on").unwrap(),
+            json!({"config": {"volume": 30, "muted": false, "player_url": "https://a.example/?x=1", "av1": "on"}})
+        );
+        for wrong in ["", "set", "set volume", "help", "mute 1", "a b c"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+    }
+}

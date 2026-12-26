@@ -1,0 +1,576 @@
+//! `flk agent`: takes settings and commands from the server and from `flk ctl`, passes them to
+//! the session next to the browser and reports the state of the device.
+use crate::config::{parse_shell, replace_file, write_shell, Engine};
+use crate::control::{Command, Core, Overrides, Source};
+use crate::schedule::Moment;
+use crate::settings::Settings;
+use crate::telemetry::Sampler;
+use crate::wire::{receive, send, Hello, Status, Task, ToAgent, ToSession};
+use crate::{mqtt, tv};
+use anyhow::{Context, Result};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::BufReader;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{mpsc, oneshot, watch};
+
+const TICK: Duration = Duration::from_secs(5);
+const REPORT_INTERVAL: Duration = Duration::from_secs(30);
+/// How long a command may take until its sender gets an answer.
+const PATIENCE: Duration = Duration::from_secs(8);
+
+pub struct Options {
+    pub conf: PathBuf,
+    /// Partition that keeps its content, with the folders `certs` and `state`.
+    pub data: PathBuf,
+    /// Is empty after a restart of the device.
+    pub run: PathBuf,
+    /// Folder for policies of Chromium.
+    pub policies: PathBuf,
+    pub systemctl: String,
+    /// The user that may act as the session.
+    pub kiosk_uid: u32,
+    /// The user that may give commands.
+    pub admin_uid: u32,
+}
+
+impl Options {
+    pub fn device() -> Self {
+        let users = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let uid = users
+            .lines()
+            .find_map(|l| l.strip_prefix("kiosk:")?.split(':').nth(1)?.parse().ok());
+        Options {
+            conf: crate::config::CONF_PATH.into(),
+            data: "/data".into(),
+            run: "/run/flk".into(),
+            policies: "/etc/chromium/policies/managed".into(),
+            systemctl: "systemctl".into(),
+            kiosk_uid: uid.unwrap_or(0),
+            admin_uid: 0,
+        }
+    }
+}
+
+pub enum Event {
+    /// Topic without the part that names the device.
+    Message {
+        topic: String,
+        payload: Vec<u8>,
+    },
+    Online(bool),
+    Local(Hello, oneshot::Sender<Value>),
+    SessionStarted(u64, mpsc::UnboundedSender<ToSession>),
+    Session(u64, ToAgent),
+    SessionEnded(u64),
+}
+
+type Answer = Pin<Box<dyn Future<Output = Value> + Send>>;
+
+fn now(answer: Value) -> Answer {
+    Box::pin(std::future::ready(answer))
+}
+
+struct Agent {
+    options: Options,
+    core: Core,
+    identity: Value,
+    settings: Settings,
+    /// The commands as they are in the file that survives a restart of the agent.
+    saved: Overrides,
+    seq: u64,
+    display_on: Option<bool>,
+    session: Option<(u64, mpsc::UnboundedSender<ToSession>)>,
+    status: watch::Sender<Option<Status>>,
+    waiting: HashMap<u64, oneshot::Sender<Option<String>>>,
+    last_task: u64,
+    broker: Option<mqtt::Broker>,
+    sampler: Sampler,
+}
+
+pub async fn run(options: Options) -> Result<()> {
+    let (events, mut queue) = mpsc::channel(64);
+    listen(&options, events.clone())?;
+    let mut agent = Agent::new(options);
+    agent.refresh();
+    agent.write_policy();
+    let certs = agent.options.data.join("certs");
+    let id = agent.identity["device_id"].as_str().unwrap_or("unknown").to_string();
+    agent.broker = mqtt::connect(&agent.core.values, &id, &certs, events)?;
+    notify("READY=1");
+
+    let mut tick = tokio::time::interval(TICK);
+    let mut report = tokio::time::interval(REPORT_INTERVAL);
+    loop {
+        tokio::select! {
+            event = queue.recv() => if let Some(event) = event { agent.handle(event) },
+            _ = tick.tick() => {
+                agent.refresh();
+                notify("WATCHDOG=1");
+            }
+            _ = report.tick() => agent.report(),
+        }
+    }
+}
+
+fn listen(options: &Options, events: mpsc::Sender<Event>) -> Result<()> {
+    let path = options.run.join("agent.sock");
+    std::fs::create_dir_all(&options.run)?;
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).with_context(|| format!("opening {}", path.display()))?;
+    // Everybody may connect, `serve` checks who it is.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
+    let users = (options.kiosk_uid, options.admin_uid);
+    tokio::spawn(async move {
+        let mut id = 0;
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    id += 1;
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = serve(stream, id, users, events).await {
+                            eprintln!("[flk] Local connection: {error:#}");
+                        }
+                    });
+                }
+                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+            }
+        }
+    });
+    Ok(())
+}
+
+async fn serve(stream: UnixStream, id: u64, (kiosk, admin): (u32, u32), events: mpsc::Sender<Event>) -> Result<()> {
+    let uid = stream.peer_cred()?.uid();
+    let (reader, mut writer) = stream.into_split();
+    let mut reader = BufReader::new(reader);
+    let hello = tokio::time::timeout(PATIENCE, receive(&mut reader)).await.context("no request")??;
+    match hello {
+        None => {}
+        Some(Hello::Session) if uid == kiosk => {
+            let (out, mut messages) = mpsc::unbounded_channel();
+            events.send(Event::SessionStarted(id, out)).await?;
+            let writing = tokio::spawn(async move {
+                while let Some(message) = messages.recv().await {
+                    if send(&mut writer, &message).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let result = loop {
+                match receive(&mut reader).await {
+                    Ok(Some(message)) => events.send(Event::Session(id, message)).await?,
+                    Ok(None) => break Ok(()),
+                    Err(error) => break Err(error),
+                }
+            };
+            writing.abort();
+            events.send(Event::SessionEnded(id)).await?;
+            return result;
+        }
+        Some(request) if uid == admin && !matches!(request, Hello::Session) => {
+            let (reply, answer) = oneshot::channel();
+            events.send(Event::Local(request, reply)).await?;
+            send(&mut writer, &answer.await?).await?;
+        }
+        Some(_) => send(&mut writer, &json!({"ok": false, "detail": "not permitted, run it as root"})).await?,
+    }
+    Ok(())
+}
+
+fn read_json(path: PathBuf) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default()).unwrap_or_default()
+}
+
+impl Agent {
+    fn new(options: Options) -> Self {
+        let values = parse_shell(&std::fs::read_to_string(&options.conf).unwrap_or_default());
+        let server = read_json(options.data.join("state/desired-config.json"));
+        let overrides = serde_json::from_value(read_json(options.run.join("overrides.json"))).unwrap_or_default();
+        let mut identity = read_json(options.data.join("identity.json"));
+        if !identity["device_id"].is_string() {
+            let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+            identity = json!({"device_id": name.trim(), "interface": "unknown", "mac": "00:00:00:00:00:00"});
+        }
+        let mut core = Core::new(values, server.as_object().cloned().unwrap_or_default(), overrides);
+        let settings = core.settings(Moment::now());
+        Agent {
+            options,
+            core,
+            identity,
+            settings,
+            saved: Overrides::default(),
+            seq: 1,
+            display_on: None,
+            session: None,
+            status: watch::channel(None).0,
+            waiting: HashMap::new(),
+            last_task: 0,
+            broker: None,
+            sampler: Sampler::default(),
+        }
+    }
+
+    /// Passes on what is new since the last call.
+    fn refresh(&mut self) {
+        let moment = Moment::now();
+        let on = self.core.display_on(moment);
+        let settings = self.core.settings(moment);
+        if settings != self.settings {
+            self.settings = settings;
+            self.seq += 1;
+            self.send_settings();
+        }
+        if self.display_on != Some(on) {
+            println!("[flk] Display {}", if on { "on" } else { "off" });
+            self.display_on = Some(on);
+            tokio::spawn(tv::switch(self.core.config(), on));
+        }
+        if self.core.overrides != self.saved {
+            self.saved = self.core.overrides.clone();
+            let text = serde_json::to_string(&self.core.overrides).unwrap_or_default();
+            if let Err(error) = replace_file(&self.options.run.join("overrides.json"), &text) {
+                eprintln!("[flk] Saving the command: {error:#}");
+            }
+        }
+    }
+
+    fn send_settings(&self) {
+        if let Some((_, session)) = &self.session {
+            let _ = session.send(ToSession::Settings {
+                seq: self.seq,
+                settings: self.settings.clone(),
+            });
+        }
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Message { topic, payload } => {
+                let answer = match serde_json::from_slice::<Value>(&payload) {
+                    Ok(Value::Object(message)) if topic == "config" => self.configure(&message, Source::Server),
+                    Ok(message @ Value::Object(_)) => self.command(&message),
+                    _ => now(json!({"ok": false, "detail": "the message is not a JSON object"})),
+                };
+                if let Some(broker) = self.broker.clone() {
+                    tokio::spawn(async move { broker.publish("cmd/ack", &answer.await, false) });
+                }
+                self.report();
+            }
+            Event::Online(online) => {
+                if let Some(broker) = &mut self.broker {
+                    broker.online = online;
+                }
+                self.report();
+            }
+            Event::Local(request, reply) => {
+                let answer = match request {
+                    Hello::Status | Hello::Session => now(self.state()),
+                    Hello::Config(message) => self.configure(&message, Source::Local),
+                    Hello::Command(message) => self.command(&message),
+                };
+                tokio::spawn(async move { reply.send(answer.await) });
+                self.report();
+            }
+            Event::SessionStarted(id, out) => {
+                self.session = Some((id, out));
+                self.send_settings();
+            }
+            Event::SessionEnded(id) if self.is_session(id) => {
+                self.session = None;
+                self.waiting.clear();
+                self.status.send_replace(None);
+                self.report();
+            }
+            Event::Session(id, message) if self.is_session(id) => match message {
+                ToAgent::Status(status) => {
+                    self.status.send_replace(Some(*status));
+                    self.report();
+                }
+                ToAgent::Done { id, error } => {
+                    if let Some(waiting) = self.waiting.remove(&id) {
+                        let _ = waiting.send(error);
+                    }
+                }
+                ToAgent::Key(key) => self.volume_key(&key),
+            },
+            Event::Session(..) | Event::SessionEnded(_) => {}
+        }
+    }
+
+    fn is_session(&self, id: u64) -> bool {
+        self.session.as_ref().is_some_and(|(current, _)| *current == id)
+    }
+
+    fn volume_key(&mut self, key: &str) {
+        if !self.core.config().local_volume_keys {
+            return;
+        }
+        match key {
+            "volume_up" => drop(self.core.change_volume(5)),
+            "volume_down" => drop(self.core.change_volume(-5)),
+            "mute" => self.core.mute(!self.core.config().muted),
+            _ => return,
+        }
+        self.refresh();
+        self.report();
+    }
+
+    fn configure(&mut self, message: &Map<String, Value>, source: Source) -> Answer {
+        let before = self.core.clone();
+        let outcome = self.core.apply(message, source);
+        if let Err(error) = self.store(&before) {
+            self.core = before;
+            return now(json!({"type": "config", "ok": false, "detail": format!("{error:#}")}));
+        }
+        if !outcome.rejected.is_empty() {
+            eprintln!("[flk] Rejected settings: {:?}", outcome.rejected);
+        }
+        let changed = |keys: &[&str]| keys.iter().any(|k| outcome.changed.iter().any(|c| c == k));
+        if changed(&["SAVE_PASSWORDS"]) {
+            self.write_policy();
+        }
+        // Cog reads its settings only when it starts.
+        let cog = self.core.config().engine == Engine::Cog;
+        if changed(&["ENGINE"]) || cog && changed(&["MODE", "PLAYER_URL", "DISPLAY_RESOLUTION", "DISPLAY_ROTATION"]) {
+            tokio::spawn(systemctl(self.options.systemctl.clone(), &["restart", "flk-kiosk.service"]));
+        }
+        self.refresh();
+        let applied = changed(&["DISPLAY_RESOLUTION", "DISPLAY_ROTATION"]).then(|| self.applied());
+        Box::pin(async move {
+            let error = match applied {
+                Some(applied) => applied.await,
+                None => None,
+            };
+            json!({
+                "type": "config",
+                "ok": outcome.rejected.is_empty() && error.is_none(),
+                "changed": outcome.changed,
+                "rejected": outcome.rejected,
+                "ignored": outcome.ignored,
+                "detail": error.unwrap_or_default(),
+            })
+        })
+    }
+
+    fn store(&self, before: &Core) -> Result<()> {
+        if self.core.values != before.values {
+            replace_file(&self.options.conf, &write_shell(&self.core.values)?)?;
+        }
+        if self.core.server != before.server {
+            let text = serde_json::to_string_pretty(&self.core.server)?;
+            replace_file(&self.options.data.join("state/desired-config.json"), &text)?;
+        }
+        Ok(())
+    }
+
+    /// Chromium notices changes in this folder by itself. It is in RAM and written at every start.
+    fn write_policy(&self) {
+        let path = self.options.policies.join("flk-passwords.json");
+        let result = if self.core.config().save_passwords {
+            std::fs::remove_file(&path)
+                .or_else(|e| if path.exists() { Err(e) } else { Ok(()) })
+                .map_err(Into::into)
+        } else {
+            replace_file(&path, "{\"PasswordManagerEnabled\": false}\n")
+                .and_then(|()| Ok(std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?))
+        };
+        if let Err(error) = result {
+            eprintln!("[flk] Writing {}: {error:#}", path.display());
+        }
+    }
+
+    /// Waits until the session has applied the current settings and returns its complaint.
+    fn applied(&self) -> impl Future<Output = Option<String>> + Send + 'static {
+        let (seq, mut status, running) = (self.seq, self.status.subscribe(), self.session.is_some());
+        async move {
+            if !running {
+                return None;
+            }
+            let wait = status.wait_for(|s| s.as_ref().is_none_or(|s| s.applied >= seq));
+            match tokio::time::timeout(PATIENCE, wait).await {
+                Ok(Ok(status)) => status.as_ref().and_then(|s| s.error.clone()),
+                _ => Some("the display did not confirm the change".into()),
+            }
+        }
+    }
+
+    fn command(&mut self, message: &Value) -> Answer {
+        let answer = |ok: bool, detail: String| json!({"id": message["id"], "action": message["action"], "ok": ok, "detail": detail});
+        let command = match Command::parse(message) {
+            Ok(command) => command,
+            Err(why) => return now(answer(false, why)),
+        };
+        let tool = self.options.systemctl.clone();
+        let result: Pin<Box<dyn Future<Output = Result<String, String>> + Send>> = match command {
+            Command::Volume(volume) => {
+                self.core.set_volume(volume);
+                self.done(format!("volume {volume}"))
+            }
+            Command::VolumeBy(step) => {
+                let volume = self.core.change_volume(step);
+                self.done(format!("volume {volume}"))
+            }
+            Command::Mute(muted) => {
+                self.core.mute(muted);
+                self.done(if muted { "muted" } else { "unmuted" }.into())
+            }
+            Command::Display(on) => {
+                self.core.switch_display(on, Moment::now());
+                self.done(if on { "on" } else { "off" }.into())
+            }
+            Command::Reload if self.session.is_some() => self.ask(Task::Reload, "page reloaded"),
+            Command::RestartBrowser if self.session.is_some() => self.ask(Task::RestartBrowser, "browser restarted"),
+            Command::Identify(seconds) => self.ask(Task::Identify(seconds), "shown"),
+            Command::Reload | Command::RestartBrowser => Box::pin(async {
+                systemctl(tool, &["restart", "flk-kiosk.service"]).await?;
+                Ok("kiosk restarted".into())
+            }),
+            Command::Update => Box::pin(async {
+                systemctl(tool, &["start", "--no-block", "flk-maintenance.service"]).await?;
+                Ok("maintenance update triggered".into())
+            }),
+            Command::Reboot => {
+                tokio::spawn(async {
+                    // Leaves time for the answer.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    systemctl(tool, &["reboot"]).await
+                });
+                Box::pin(std::future::ready(Ok("reboot initiated".into())))
+            }
+            Command::Logs => Box::pin(logs()),
+            Command::Ping => Box::pin(std::future::ready(Ok("pong".into()))),
+        };
+        let (id, action) = (message["id"].clone(), message["action"].clone());
+        Box::pin(async move {
+            let (ok, detail) = match result.await {
+                Ok(detail) => (true, detail),
+                Err(why) => (false, why),
+            };
+            json!({"id": id, "action": action, "ok": ok, "detail": detail})
+        })
+    }
+
+    fn done(&mut self, detail: String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
+        self.refresh();
+        Box::pin(std::future::ready(Ok(detail)))
+    }
+
+    fn ask(&mut self, task: Task, success: &'static str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
+        let Some((_, session)) = &self.session else {
+            return Box::pin(std::future::ready(Err("the browser session is not running".into())));
+        };
+        self.last_task += 1;
+        let (reply, answer) = oneshot::channel();
+        self.waiting.retain(|_, waiting| !waiting.is_closed());
+        self.waiting.insert(self.last_task, reply);
+        let _ = session.send(ToSession::Do { id: self.last_task, task });
+        Box::pin(async move {
+            match tokio::time::timeout(PATIENCE, answer).await {
+                Ok(Ok(None)) => Ok(success.into()),
+                Ok(Ok(Some(why))) => Err(why),
+                Ok(Err(_)) => Err("the browser session has ended".into()),
+                Err(_) => Err("no answer from the browser session".into()),
+            }
+        })
+    }
+
+    fn state(&mut self) -> Value {
+        let config = self.core.config();
+        let status = self.status.borrow().clone();
+        let running = status.is_some();
+        let text = |key: &str, default: &str| self.core.values.get(key).cloned().unwrap_or(default.into());
+        let last_update = std::fs::read_to_string(self.options.data.join("state/last-update.txt")).ok();
+        let display = status.as_ref().and_then(|s| s.display.clone());
+        let mut state = self.sampler.sample(&self.options.data);
+        let more = json!({
+            "online": true,
+            "device_id": self.identity["device_id"],
+            "mac": self.identity["mac"],
+            "interface": self.identity["interface"],
+            "mode": text("MODE", "drm"),
+            "player_url": text("PLAYER_URL", ""),
+            "resolution": text("DISPLAY_RESOLUTION", ""),
+            "rotation": text("DISPLAY_ROTATION", "0"),
+            "display_power": if self.display_on == Some(false) { "off" } else { "on" },
+            // Cog has no session that reports, so for it only the service counts.
+            "kiosk_service_active": running || config.engine == Engine::Cog && service_runs(),
+            "last_update": last_update.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "engine": config.engine.name(),
+            "volume": config.volume,
+            "muted": config.muted,
+            "display_off_method": config.off_method.name(),
+            "cec_present": !tv::cec_adapters().is_empty(),
+            "browser_version": status.as_ref().map(|s| &s.browser_version),
+            "page_state": status.as_ref().map(|s| &s.page_state),
+            "page_error": status.as_ref().and_then(|s| s.page_error.as_ref()),
+            "audio_output": status.as_ref().and_then(|s| s.audio_output),
+            "touch_present": status.as_ref().map(|s| s.touch),
+            "display_name": display.as_ref().map(|d| &d.name),
+            "display_modes": display.as_ref().map(|d| &d.modes),
+            "display_resolution": display.as_ref().map(|d| &d.resolution),
+            "refresh_hz": display.as_ref().map(|d| d.refresh_hz),
+            "display_error": status.as_ref().and_then(|s| s.error.as_ref()),
+        });
+        state.extend(more.as_object().cloned().unwrap_or_default());
+        let active = state["kiosk_service_active"] == true;
+        state.insert("kiosk_ctl_status".into(), if active { "active" } else { "inactive" }.into());
+        state.into()
+    }
+
+    fn report(&mut self) {
+        if self.broker.as_ref().is_some_and(|b| b.online) {
+            let state = self.state();
+            if let Some(broker) = &self.broker {
+                broker.publish("state", &state, true);
+            }
+        }
+    }
+}
+
+fn service_runs() -> bool {
+    let status = std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", "flk-kiosk.service"])
+        .status();
+    status.is_ok_and(|s| s.success())
+}
+
+async fn systemctl(program: String, args: &'static [&'static str]) -> Result<(), String> {
+    let run = tokio::process::Command::new(program).args(args).stdin(Stdio::null()).output();
+    let out = tokio::time::timeout(Duration::from_secs(15), run).await;
+    let out = out.map_err(|_| "systemctl does not answer")?.map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    eprintln!("[flk] systemctl {}: {why}", args.join(" "));
+    Err(why)
+}
+
+async fn logs() -> Result<String, String> {
+    let args = ["-u", "flk-kiosk.service", "-u", "flk-agent.service", "-n", "40", "--no-pager"];
+    let run = tokio::process::Command::new("journalctl").args(args).stdin(Stdio::null()).output();
+    let out = tokio::time::timeout(PATIENCE, run)
+        .await
+        .map_err(|_| "journalctl does not answer")?;
+    let text = String::from_utf8_lossy(&out.map_err(|e| e.to_string())?.stdout).into_owned();
+    let start = text.char_indices().rev().nth(3999).map_or(0, |(at, _)| at);
+    Ok(text[start..].into())
+}
+
+/// Tells systemd that the agent is alive.
+fn notify(message: &str) {
+    if let Some(path) = std::env::var_os("NOTIFY_SOCKET") {
+        if let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() {
+            let _ = socket.send_to(message.as_bytes(), path);
+        }
+    }
+}
