@@ -204,6 +204,11 @@ impl Kiosk {
             self.control.send(Control::Key(key)).await.unwrap();
         }
     }
+    /// Keys arrive in the browser with a delay, so a script must not act before they are there.
+    async fn enter_pin(&self) {
+        self.until("!document.querySelector('[data-x=ok]').disabled").await;
+        self.eval("document.querySelector('[data-x=ok]').click()").await;
+    }
     async fn reload(&self) -> bool {
         let (tx, rx) = oneshot::channel();
         self.control.send(Control::Reload(tx)).await.unwrap();
@@ -541,10 +546,10 @@ async fn the_settings_screen_covers_the_page_until_it_is_closed() {
     k.shows("Enter the PIN").await;
     k.keyboard(None).await;
     k.type_keys("9999").await;
-    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.enter_pin().await;
     k.shows("Wrong PIN. 4 attempts left.").await;
     k.type_keys("1234").await;
-    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.enter_pin().await;
     k.shows("(C) R. Trunk").await;
     k.eval("document.getElementById('url').focus()").await;
     k.keyboard(Some((Kind::Url, false))).await;
@@ -571,7 +576,7 @@ async fn the_settings_screen_changes_language_and_cookie_banners() {
     k.control.send(Control::OpenSettings).await.unwrap();
     k.shows("Enter the PIN").await;
     k.type_keys("1234").await;
-    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.enter_pin().await;
     k.shows("Banners stay until somebody answers them.").await;
     k.eval("document.querySelector('[data-seg=cookie_banner][data-v=reject]').click()")
         .await;
@@ -591,7 +596,7 @@ async fn the_settings_screen_connects_to_a_server() {
     k.control.send(Control::OpenSettings).await.unwrap();
     k.shows("Enter the PIN").await;
     k.type_keys("1234").await;
-    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.enter_pin().await;
     k.shows("(C) R. Trunk").await;
     let click = |what: &'static str| k.eval(what);
     click("document.querySelector('[data-sect=device]').click()").await;
@@ -599,14 +604,17 @@ async fn the_settings_screen_connects_to_a_server() {
     k.until("document.activeElement.id === 'server'").await;
     k.keyboard(Some((Kind::Text, true))).await;
     k.type_keys("10.0.0.5:8443").await;
+    k.until("document.getElementById('server').value === '10.0.0.5:8443'").await;
     click("document.getElementById('code').focus()").await;
     k.type_keys("111 111").await;
+    k.until("document.getElementById('code').value === '111 111'").await;
     click("document.querySelector('[data-do=connect]').click()").await;
     k.shows("The code is wrong or not valid any more.").await;
     // What has been typed stays, only the code has to be corrected.
     k.until("document.getElementById('server').value === '10.0.0.5:8443'").await;
     click("document.getElementById('code').select()").await;
     k.type_keys("482 916").await;
+    k.until("document.getElementById('code').value === '482 916'").await;
     click("document.querySelector('[data-do=connect]').click()").await;
     k.shows("Connected to this server.").await;
     click("document.querySelector('[data-do=unlink]').click()").await;
