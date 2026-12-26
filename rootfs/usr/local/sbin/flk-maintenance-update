@@ -13,6 +13,23 @@ if [[ -f "${CONF}" ]]; then
   source "${CONF}"
 fi
 
+# After a power cut the clock may be wrong at first. When it is corrected, the timer catches up on
+# the missed run at once, which would restart the screen in the middle of the day.
+in_window() {
+  local now start="${UPDATE_WINDOW_START:-}" end="${UPDATE_WINDOW_END:-}" time='^[0-2][0-9]:[0-5][0-9]$'
+  [[ "${start}" =~ ${time} && "${end}" =~ ${time} ]] || return 0
+  now="$(date +%H:%M)"
+  if [[ "${start}" < "${end}" ]]; then
+    [[ ! "${now}" < "${start}" && "${now}" < "${end}" ]]
+  else
+    [[ ! "${now}" < "${start}" || "${now}" < "${end}" ]]
+  fi
+}
+if [[ "${TRIGGER_UNIT:-}" == *.timer ]] && ! in_window; then
+  echo "[flk-maintenance] Outside of the update window, waiting for the next night."
+  exit 0
+fi
+
 exec 9>"${RUN_DIR}/flk-maintenance.lock"
 flock -n 9 || { echo "[flk-maintenance] Already running."; exit 0; }
 

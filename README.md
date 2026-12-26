@@ -13,7 +13,7 @@ Minimal **x86 digital signage kiosk OS** that survives power loss. It is based o
 | **Device naming** | Automatic: `FLK-<last 6 hex digits of the MAC>` (`flk-identity.service`) |
 | **Power loss protection** | Read-only root filesystem with `overlayfs` (upper layer in RAM), persistent `/data` partition |
 | **Watchdogs** | Hardware watchdog (`RuntimeWatchdogSec=30s`) + `systemd` auto-restart + `flk agent` reports to systemd |
-| **Updates & reboot** | `unattended-upgrades` (security only) at `03:00` (+ up to 25 min jitter), safe with the read-only root + optional daily reboot |
+| **Updates & reboot** | `unattended-upgrades` (security only) at `03:00` (+ up to 25 min jitter, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`), safe with the read-only root + optional daily reboot |
 | **Sound and display** | Volume, mute, output, resolution, rotation and dark hours change without restarting the browser |
 | **Local control** | `flk ctl` for root on the device |
 | **Remote management** | Multi-tenant MQTT over TLS (`flk/<tenant>/<device_id>/...`) + FastAPI REST bridge |

@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import subprocess
 from pathlib import Path
@@ -107,15 +108,17 @@ def maintenance(fake, tmp_path):
     fake.command("unattended-upgrade")
     fake.command("systemctl")
 
-    def run(daily_reboot):
+    def run(daily_reboot, window=("", ""), **env):
         conf = tmp_path / "flk.conf"
-        conf.write_text(f"DAILY_REBOOT={daily_reboot}\n")
+        start, end = window
+        conf.write_text(f"DAILY_REBOOT={daily_reboot}\nUPDATE_WINDOW_START={start}\nUPDATE_WINDOW_END={end}\n")
         res = fake.run(
             "flk-maintenance-update",
             FLK_CONF=str(conf),
             FLK_RUN_DIR=str(run_dir),
             FLK_STATE_DIR=str(tmp_path),
             FLK_DPKG_STATUS=str(status),
+            **env,
         )
         return res.returncode, (tmp_path / "last-update.txt").read_text() != "old\n", "systemctl reboot" in fake.calls()
 
@@ -142,6 +145,30 @@ def test_daily_reboot_also_follows_a_failed_update(maintenance):
 def test_changed_packages_force_a_reboot(maintenance):
     maintenance.fake.command("unattended-upgrade", f'echo v2 > "{maintenance.status}"')
     assert maintenance("false") == (0, True, True)
+
+
+def around_now(start, end):
+    now = dt.datetime.now()
+    return tuple((now + dt.timedelta(hours=h)).strftime("%H:%M") for h in (start, end))
+
+
+# A clock that is corrected after a power cut makes the timer catch up at any time of the day.
+def test_the_timer_only_updates_in_the_window(maintenance):
+    timer = {"TRIGGER_UNIT": "flk-maintenance.timer"}
+    assert maintenance("true", around_now(2, 3), **timer) == (0, False, False)
+    assert maintenance.fake.calls() == []
+    assert maintenance("true", around_now(-1, 1), **timer) == (0, True, True)
+
+
+def test_a_requested_update_ignores_the_window(maintenance):
+    assert maintenance("true", around_now(2, 3)) == (0, True, True)
+
+
+def test_the_window_may_span_midnight_or_be_missing(maintenance):
+    timer = {"TRIGGER_UNIT": "flk-maintenance.timer"}
+    assert maintenance("false", around_now(3, 2), **timer) == (0, True, False)
+    (maintenance.status.parent / "last-update.txt").write_text("old\n")
+    assert maintenance("false", ("soon", ""), **timer)[0] == 0
 
 
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
