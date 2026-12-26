@@ -1,57 +1,42 @@
-# FLK – Ferrum Linux Kiosk
+# Ferrum Linux Kiosk (FLK)
 
-Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web page in **Chromium**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and a **management website to host yourself**.
+FLK turns an x86 PC into a screen that shows one web page: a sign, a menu board, a room display. It is based on Debian 13, opens the page full screen in Chromium and survives having its plug pulled. You can manage all your screens from a website that you host yourself.
 
-![FLK boot logo](assets/flk-boot-logo.svg)
+[Project website](https://raytrunk.github.io/FerrumLinuxKiosk/)
 
-## Overview
+![Management website with six example screens](docs/images/overview.png)
 
-| Feature | Implementation |
+## What it does
+
+| | |
 |---|---|
-| **Browser** | Chromium on sway with VA-API (Intel/AMD), controlled by `flk session`. Shows the page set in `PLAYER_URL`, or the device ID and IP address if there is none |
-| **Previous browser** | `ENGINE=cog`: Cog (WPE WebKit) with `MODE=drm` or `MODE=wayland-osk` (Weston + on-screen keyboard) |
-| **Device naming** | Automatic: `FLK-<last 6 hex digits of the MAC>` (`flk-identity.service`) |
-| **Power loss protection** | Read-only root filesystem with `overlayfs` (upper layer in RAM), persistent `/data` partition |
-| **Watchdogs** | Hardware watchdog (`RuntimeWatchdogSec=30s`) + `systemd` auto-restart + `flk agent` reports to systemd |
-| **Updates & reboot** | `unattended-upgrades` (security only) at `03:00` (+ up to 25 min jitter, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`), safe with the read-only root + optional daily reboot |
-| **Sound and display** | Volume, mute, output, resolution, rotation and dark hours change without restarting the browser |
-| **On-screen keyboard** | German and English, appears for text fields when there is a touchscreen, above every page |
-| **Local control** | Settings screen with a PIN, and `flk ctl` for root on the device |
-| **Remote management** | Website with all devices and pictures of their screens, in one container. New devices connect with a code. MQTT over TLS, REST API for other programs |
-| **Emergency reset** | A USB stick with `flk-reclaim.flag` clears pairing and certificates without a reinstall |
+| Browser | Chromium on sway with hardware decoding through VA-API (Intel, AMD). It shows the page set in `PLAYER_URL`, or the device ID and IP address if there is none. |
+| Network trouble | A running page stays on screen when the connection drops. If the page cannot be opened, the device says why and tries again. |
+| Power loss | The root filesystem is read-only, with an `overlayfs` layer in RAM. Settings and logins are on a separate `/data` partition. |
+| Watchdogs | The hardware watchdog restarts a frozen device after 30 seconds. `systemd` restarts services that crash or stop reporting. |
+| Updates | Debian security updates are installed nightly from 03:00, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`. A daily restart is optional. |
+| Sound and display | Volume, output, resolution, rotation and dark hours change without restarting the browser. Sound is off until you switch it on. |
+| On-screen keyboard | English and German. It appears for text fields when there is a touchscreen. |
+| Control on site | A settings screen with a PIN, and `flk ctl` for root. |
+| Remote control | A website with a picture of every screen, in one container. There is also a REST API and MQTT over TLS. |
+| Emergency reset | A USB stick with a file named `flk-reclaim.flag` clears pairing and certificates without a new installation. |
 
-## Directory layout
+| | |
+|---|---|
+| ![Rotation, resolution and dark hours of one device](docs/images/device.png) | ![Settings screen on the device](docs/images/settings.png) |
+| One device on the management website | The settings screen on the device itself |
+| ![On-screen keyboard below a search page](docs/images/keyboard.png) | ![Status screen when a page is not reachable](docs/images/unreachable.png) |
+| The on-screen keyboard | What visitors see when the page is not reachable |
 
-```text
-ferrum-linux-kiosk/
-├── assets/
-│   └── flk-boot-logo.svg             # 16:9 vector boot logo (FLK)
-├── installer/
-│   ├── preseed.cfg                   # Fully automated Debian 13 preseed
-│   ├── build-iso.sh                  # Builds the bootable auto-install ISO (BIOS & UEFI)
-│   └── install.sh                    # Idempotent installer (also runs directly on Debian 13)
-├── rootfs/
-│   ├── etc/flk/flk.conf              # Central kiosk configuration (persistent in /data/config)
-│   ├── etc/apt/apt.conf.d/           # Security-only unattended-upgrades
-│   ├── etc/systemd/system/           # flk-identity, flk-kiosk, flk-agent, maintenance.timer, rescue
-│   ├── etc/systemd/system.conf.d/    # Hardware watchdog (30s)
-│   ├── etc/systemd/journald.conf.d/  # Volatile logs in RAM (saves SSD writes)
-│   ├── usr/local/sbin/               # flk-identity, flk-kiosk-start,
-│   │                                 # flk-maintenance-update, flk-ro-setup, flk-root-exec,
-│   │                                 # flk-rescue-check
-│   └── usr/share/
-│       ├── flk/fallback/index.html   # Local FLK fallback screen for network outages
-│       └── plymouth/themes/flk/      # Silent boot splash theme
-├── app/                              # Rust: browser session, status screen, agent and flk ctl
-├── server/
-│   ├── Dockerfile, docker-compose.yml
-│   └── api/                          # Website, REST API, and the MQTT broker it runs
-├── tests/                            # pytest: API, shell scripts; QEMU test scripts
-└── docs/
-    └── VERIFICATION.md               # Hardware acceptance & BIOS checklist
-```
+The screens show example content.
 
-## Quick start
+## Status
+
+FLK is at version 0.4.0. There are no releases or ready-made ISO files yet, so you build it yourself. It runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI and BIOS.
+
+Not tested on real hardware yet: touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation. The new installer screens and signed app updates are planned, see the [plan](docs/plans/2026-12-24-chromium-rust.md).
+
+## Installation
 
 ### 1. Build the bootable auto-install ISO (on a Linux build host)
 ```bash
@@ -95,30 +80,36 @@ The devices need the ports 8443 (only to connect) and 8883. Set these in `server
 | `FLK_WEB_TLS=false` | The website speaks HTTP, for a reverse proxy that provides HTTPS. Do not make it reachable without one, signing in does not work then. |
 | `FLK_API_KEY` | Allows other programs to use the API with the header `X-API-Key` |
 
-**Backup:** "Account", "Download backup" returns one file with all devices, names and credentials, so keep it safe. To restore it, stop the server and put the file into the volume as `flk.db`:
+#### Backup and password
+
+"Account", "Download backup" returns one file with all devices, names and credentials, so keep it safe. To restore it, stop the server and put the file into the volume as `flk.db`:
 ```bash
 docker compose stop
 docker compose run --rm --no-deps -v "$PWD/flk-2026-12-26.db:/backup.db:ro" flk sh -c 'cat /backup.db > /data/flk.db'
 docker compose start
 ```
 
-**Forgotten password:** this lets you set a new one, the devices stay:
+If you have forgotten the password, these commands let you set a new one. The devices stay connected to the server:
 ```bash
 docker compose exec flk python -c 'import sqlite3; d = sqlite3.connect("/data/flk.db"); d.execute("DELETE FROM meta WHERE key = \'password\'"); d.execute("DELETE FROM session"); d.commit()'
 docker compose restart
 ```
 
-**How a device connects:** both sides prove with SPAKE2 that they know the code, without revealing it. An attacker in between gets one guess per attempt, and five wrong attempts end the code. Then the device receives its own password and the certificate authority of the server, and accepts nothing else from then on. Every device can only read and write its own topics.
+#### How devices connect
 
-**Pictures of the screens** are taken only while somebody has the website open, at most 960 pixels wide. Only the latest one per device is kept, and only in memory. It shows everything that is on the screen, also what a visitor is typing.
+Both sides prove with SPAKE2 that they know the code, without revealing it. An attacker in between gets one guess per attempt, and five wrong attempts end the code. Then the device receives its own password and the certificate authority of the server, and accepts nothing else from then on. Every device can only read and write its own topics.
 
-**API:** all paths are listed in `/openapi.json`. The website uses the tenant `default`.
-- `PUT /api/v1/tenants/default/devices/<device_id>/config` changes settings, `POST …/cmd` sends a command. Both return an `id`.
-- `GET …/acks/<id>` returns the result (for example of `logs`), 404 while there is none. The last 50 per device are kept in memory.
-- `GET …/screenshot` returns the picture that the command `screenshot` has taken.
+Pictures of the screens are taken only while somebody has the website open, at most 960 pixels wide. Only the latest one per device is kept, and only in memory. A picture shows everything on the screen, including what a visitor is typing.
+
+#### API
+
+All paths are listed in `/openapi.json`. The website uses the tenant `default`.
+- `PUT /api/v1/tenants/default/devices/<device_id>/config` changes settings, `POST .../cmd` sends a command. Both return an `id`.
+- `GET .../acks/<id>` returns the result (for example of `logs`), 404 while there is none. The last 50 per device are kept in memory.
+- `GET .../screenshot` returns the picture that the command `screenshot` has taken.
 - Settings for a device that is offline are collected until it confirms them.
 
-### 4. Tests
+## Tests
 ```bash
 sudo apt install -y python3-pytest python3-paho-mqtt python3-fastapi python3-httpx python3-uvicorn python3-spake2 python3-cryptography mosquitto shellcheck
 sudo apt install -y chromium chromium-driver python3-selenium python3-pil     # for the tests of the website
@@ -128,7 +119,7 @@ python3 -m pytest tests
 FLK_TEST_SERVER=<directory> cargo test --test agent server     # in app/, with a running tests/server.sh <directory>
 ```
 
-### 5. Try it in QEMU on Windows
+## Try it in QEMU on Windows
 Needs PowerShell 7.3, QEMU for Windows and, for the test server, Docker in WSL Debian:
 ```powershell
 .\tests\vm.ps1 install     # once, needs the ISO from step 1
@@ -149,7 +140,7 @@ sudo reboot
 
 ## Settings screen
 
-Press Ctrl+Alt+S, or hold the top left corner of a touchscreen for 5 seconds. A device without a page opens it without a PIN and asks for a new one, so it can be set up without a server. Once a page is running, a PIN is required:
+Press Ctrl+Alt+S, or hold the top left corner of a touchscreen for 5 seconds. A device without a page opens it without a PIN and asks for a new one, so you can set it up without a server. Once a page is running, a PIN is required:
 
 ```bash
 sudo flk ctl set_pin 0815
@@ -194,13 +185,48 @@ Notes:
 
 With `cookie_banner=reject` or `accept`, the device answers cookie banners by itself. It knows the banners of more than 2000 services and websites, and recognizes many others by their text.
 
-- `reject` declines everything that is not necessary. It is usually enough, because the banner disappears and the page tracks less.
+- `reject` declines everything that is not necessary. This is usually enough.
 - `accept` agrees to everything. It is needed only if parts of the page are missing otherwise, such as maps or embedded videos. The operator of the device agrees here, not the visitor in front of it.
 - A banner that is not recognized stays on screen. Answer it once with a mouse or keyboard, the page then remembers it.
 - If a page loads again after every answer and keeps asking, the device leaves it alone for ten minutes.
 - Changing the setting restarts the browser.
 
 `app/cookies/update.sh <version>` brings newer rules from [autoconsent](https://github.com/duckduckgo/autoconsent).
+
+## Contributing
+
+Report bugs and ideas as [issues](https://github.com/RayTrunk/FerrumLinuxKiosk/issues). Before you send a change, run the tests above.
+
+## Directory layout
+
+```text
+ferrum-linux-kiosk/
+├── assets/
+│   └── flk-boot-logo.svg             # 16:9 vector boot logo (FLK)
+├── installer/
+│   ├── preseed.cfg                   # Fully automated Debian 13 preseed
+│   ├── build-iso.sh                  # Builds the bootable auto-install ISO (BIOS & UEFI)
+│   └── install.sh                    # Idempotent installer (also runs directly on Debian 13)
+├── rootfs/
+│   ├── etc/flk/flk.conf              # Central kiosk configuration (persistent in /data/config)
+│   ├── etc/apt/apt.conf.d/           # Security-only unattended-upgrades
+│   ├── etc/systemd/system/           # flk-identity, flk-kiosk, flk-agent, maintenance.timer, rescue
+│   ├── etc/systemd/system.conf.d/    # Hardware watchdog (30s)
+│   ├── etc/systemd/journald.conf.d/  # Volatile logs in RAM (saves SSD writes)
+│   ├── usr/local/sbin/               # flk-identity, flk-kiosk-start,
+│   │                                 # flk-maintenance-update, flk-ro-setup, flk-root-exec,
+│   │                                 # flk-rescue-check
+│   └── usr/share/
+│       ├── flk/fallback/index.html   # Fallback screen for Cog
+│       └── plymouth/themes/flk/      # Silent boot splash theme
+├── app/                              # Rust: browser session, status screen, agent and flk ctl
+├── server/
+│   ├── Dockerfile, docker-compose.yml
+│   └── api/                          # Website, REST API, and the MQTT broker it runs
+├── tests/                            # pytest: API, shell scripts; QEMU test scripts
+└── docs/
+    └── VERIFICATION.md               # Hardware acceptance & BIOS checklist
+```
 
 ## License
 

@@ -1,4 +1,4 @@
-# FLK – Hardware & Acceptance Checklist
+# Hardware and acceptance checklist
 
 ## BIOS / UEFI settings (before rollout)
 - [ ] **Restore on AC Power Loss:** `Power On`
@@ -8,7 +8,7 @@
 
 ## First start
 - [ ] Unattended USB installation on an empty SSD finishes without input
-- [ ] Plymouth shows the **FLK – Ferrum Linux Kiosk** logo without scrolling text
+- [ ] Plymouth shows the FLK logo without scrolling text
 - [ ] Hostname is `FLK-<last 6 hex digits of the primary MAC>` (`cat /data/identity.json`)
 - [ ] `/` is a read-only overlay (`flk-ro-setup --status` reports `overlay-ro: active`)
 - [ ] `/data` is writable; `/home/kiosk` is bound to `/data/kiosk`
@@ -23,7 +23,7 @@
 - [ ] Touches hit the right place with every rotation
 - [ ] Holding the top left corner for 5 seconds opens the settings screen, which asks for the PIN
 - [ ] A new device can be set up completely on the settings screen, without a server
-- [ ] With the network cable unplugged, the local **FLK fallback screen** appears (or the player keeps running offline)
+- [ ] With the network cable unplugged, the running page stays, and after a restart the status screen says "No network connection"
 
 ## Display and sound control
 - [ ] `flk ctl display_off` sends the monitor to standby, `flk ctl display_on` wakes it up

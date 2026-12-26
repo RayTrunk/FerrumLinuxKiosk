@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferrum Linux Kiosk: a PC that shows one web page</title>
+<meta name="description" content="Free kiosk system for x86 PCs, based on Debian 13. Shows a web page full screen, survives power cuts and is managed from a website you host yourself.">
+<link rel="canonical" href="https://raytrunk.github.io/FerrumLinuxKiosk/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Ferrum Linux Kiosk">
+<meta property="og:description" content="Free kiosk system for x86 PCs. Shows one web page and is managed from a website you host yourself.">
+<meta property="og:url" content="https://raytrunk.github.io/FerrumLinuxKiosk/">
+<meta property="og:image" content="https://raytrunk.github.io/FerrumLinuxKiosk/images/overview.png">
+<link rel="icon" href="images/mark.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/B612-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Same colors, font and square corners as the product, so that the page and its screens belong together. */
+@font-face { font-family: B612; font-weight: 400; src: url(fonts/B612-Regular.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: B612; font-weight: 700; src: url(fonts/B612-Bold.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "B612 Mono"; src: url(fonts/B612Mono-Regular.woff2) format("woff2"); font-display: swap; }
+:root { --ground: #0B0F14; --plate: #151C25; --plate-2: #202A36; --edge: #5F7086; --steel: #A9B7C9; --bright: #F8FAFC; --act: #38BDF8; --on-act: #06121B; --warn: #FFC457; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--ground); scroll-padding-top: 24px; }
+body { color: var(--bright); font: 18px/1.6 B612, sans-serif; }
+a { color: inherit; text-underline-offset: 4px; }
+a:hover { color: var(--act); }
+a:active { color: var(--steel); }
+:focus-visible { outline: 3px solid var(--act); outline-offset: 3px; }
+img { display: block; width: 100%; height: auto; }
+.wrap { max-width: 1360px; margin: 0 auto; padding: 0 40px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; background: var(--bright); color: var(--ground); padding: 10px 14px; z-index: 2; }
+
+header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 32px; padding-top: 20px; padding-bottom: 20px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 22px; letter-spacing: .2em; text-decoration: none; margin-right: auto; min-height: 44px; }
+.brand img { width: 34px; }
+header nav { display: flex; flex-wrap: wrap; gap: 0 28px; }
+header nav a { display: flex; align-items: center; min-height: 44px; color: var(--steel); text-decoration: none; }
+header nav a:hover { color: var(--bright); text-decoration: underline; }
+
+h1 { font-size: clamp(38px, 4.4vw, 62px); line-height: 1.12; text-wrap: balance; }
+h2 { font-size: clamp(28px, 2.8vw, 40px); line-height: 1.2; text-wrap: balance; }
+h3 { font-size: 20px; line-height: 1.4; }
+.lead { color: var(--steel); font-size: 20px; margin-top: 22px; max-width: 32em; }
+.btn { display: inline-flex; align-items: center; min-height: 52px; padding: 3px 24px 0; border: 1px solid var(--edge); background: var(--plate-2); text-decoration: none; }
+.btn:hover { color: var(--bright); border-color: var(--bright); }
+.btn:active { background: var(--edge); }
+.btn.main { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: 700; }
+.btn.main:hover { background: #7DD3FC; border-color: #7DD3FC; }
+.acts { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 32px; }
+
+/* The first view is one screen on a wall. The buttons below it change what happens to the device. */
+.hero { display: grid; grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; padding-top: 48px; padding-bottom: 120px; }
+.demo { position: relative; border: 0; padding: 0; min-width: 0; }
+.demo legend { color: var(--steel); padding: 0 0 14px; }
+.demo input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.screen { border: 10px solid #2B3644; background: var(--ground); aspect-ratio: 16 / 9; overflow: hidden; }
+.screen img, .says p { display: none; }
+.says { min-height: 4.8em; padding-top: 16px; color: var(--steel); }
+.pick { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--edge); margin-top: 18px; }
+.pick label { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 60px; padding: 6px 8px 3px; font-size: 15px; line-height: 1.3; cursor: pointer; background: var(--plate); border-left: 1px solid var(--edge); }
+.pick label:first-child { border-left: 0; }
+.pick label:hover { background: var(--plate-2); }
+.pick label:active { background: var(--edge); }
+#s1:checked ~ .screen .i1, #s2:checked ~ .screen .i2, #s3:checked ~ .screen .i3, #s4:checked ~ .screen .i4, #s5:checked ~ .screen .i5,
+#s1:checked ~ .says .i1, #s2:checked ~ .says .i2, #s3:checked ~ .says .i3, #s4:checked ~ .says .i4, #s5:checked ~ .says .i5 { display: block; }
+#s1:checked ~ .pick [for=s1], #s2:checked ~ .pick [for=s2], #s3:checked ~ .pick [for=s3], #s4:checked ~ .pick [for=s4], #s5:checked ~ .pick [for=s5] { background: var(--bright); color: var(--ground); font-weight: 700; }
+#s1:focus-visible ~ .pick [for=s1], #s2:focus-visible ~ .pick [for=s2], #s3:focus-visible ~ .pick [for=s3], #s4:focus-visible ~ .pick [for=s4], #s5:focus-visible ~ .pick [for=s5] { outline: 3px solid var(--act); outline-offset: 3px; }
+
+.remote { background: var(--plate); padding: 104px 0; }
+.remote .top { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 64px; margin-bottom: 52px; }
+.remote .top p { color: var(--steel); }
+.remote .top p + p { margin-top: 14px; }
+.shots { display: grid; grid-template-columns: 1fr 250px; gap: 32px; align-items: end; }
+.shots img { border: 1px solid var(--edge); }
+figure { min-width: 0; }
+figcaption { color: var(--steel); font-size: 15px; margin-top: 12px; }
+
+.alone { display: grid; grid-template-columns: 4fr 8fr; gap: 40px 64px; padding-top: 120px; padding-bottom: 120px; }
+.alone > div p { color: var(--steel); margin-top: 18px; }
+.facts > div { display: grid; grid-template-columns: 13em 1fr; gap: 6px 32px; padding: 22px 0; border-top: 1px solid var(--plate-2); }
+.facts > div:first-child { padding-top: 6px; border: 0; }
+.facts dt { font-weight: 700; }
+.facts dd { color: var(--steel); }
+
+.install { padding-top: 0; padding-bottom: 120px; }
+.install .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 56px 64px; margin-top: 48px; }
+.install .ways > div { min-width: 0; }
+.install p, .install ol { color: var(--steel); margin-top: 12px; }
+.install ol { padding-left: 1.4em; }
+.install li { margin-top: 8px; }
+pre { font: 15px/1.65 "B612 Mono", monospace; background: var(--plate); padding: 20px 22px; overflow-x: auto; margin-top: 20px; color: var(--bright); }
+code { font-family: "B612 Mono", monospace; font-size: .9em; color: var(--bright); overflow-wrap: anywhere; }
+pre code { font-size: 1em; overflow-wrap: normal; }
+.install .warn { color: var(--warn); }
+.state { margin-top: 72px; display: grid; grid-template-columns: 4fr 8fr; gap: 16px 64px; }
+.state p:first-child { margin-top: 0; }
+
+footer { background: var(--plate); color: var(--steel); font-size: 16px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 48px; justify-content: space-between; padding-top: 36px; padding-bottom: 36px; }
+footer p { max-width: 46em; }
+
+@media (max-width: 1080px) {
+  .hero, .remote .top, .alone, .install .ways, .state { grid-template-columns: minmax(0, 1fr); }
+  .hero { gap: 48px; padding-bottom: 88px; }
+}
+@media (max-width: 640px) {
+  body { font-size: 17px; }
+  .wrap { padding-left: 20px; padding-right: 20px; }
+  .hero { padding-top: 24px; }
+  .screen { border-width: 6px; }
+  .pick { grid-template-columns: minmax(0, 1fr); }
+  .pick label { min-height: 48px; border-left: 0; border-top: 1px solid var(--edge); justify-content: flex-start; padding-left: 16px; font-size: 16px; }
+  .pick label:first-child { border-top: 0; }
+  .shots { grid-template-columns: minmax(0, 1fr); }
+  .shots figure:last-child { max-width: 260px; }
+  .remote { padding: 72px 0; }
+  .alone { padding-top: 80px; padding-bottom: 80px; } .install { padding-bottom: 80px; }
+  .facts > div { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#main" aria-label="FLK, top of the page"><img src="images/mark.svg" alt="" width="224" height="256">FLK</a>
+    <nav aria-label="Main">
+      <a href="#remote">Remote control</a>
+      <a href="#unattended">Reliability</a>
+      <a href="#install">Installation</a>
+      <a href="https://github.com/RayTrunk/FerrumLinuxKiosk">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="wrap hero">
+  <div>
+    <h1>One PC, one web page, always on screen</h1>
+    <p class="lead">Ferrum Linux Kiosk turns an x86 PC into a sign, a menu board or a room display. It starts straight into your page and comes back by itself after a power cut. It is free software, based on Debian 13.</p>
+    <div class="acts">
+      <a class="btn main" href="#install">How to install it</a>
+      <a class="btn" href="https://github.com/RayTrunk/FerrumLinuxKiosk">Source code on GitHub</a>
+    </div>
+  </div>
+  <fieldset class="demo">
+    <legend>See what the screen shows in different situations</legend>
+    <input type="radio" name="s" id="s1" checked>
+    <input type="radio" name="s" id="s2">
+    <input type="radio" name="s" id="s3">
+    <input type="radio" name="s" id="s4">
+    <input type="radio" name="s" id="s5">
+    <div class="screen">
+      <img class="i1" src="images/page.png" width="1920" height="1080" fetchpriority="high" alt="A page with opening hours fills the whole screen">
+      <img class="i2" src="images/unreachable.png" width="1920" height="1080" alt="Status screen with the device ID FLK-A1B2C3, its address and the text: Page not reachable, next attempt in 30 seconds">
+      <img class="i3" src="images/keyboard.png" width="1920" height="1080" alt="A search field with the on-screen keyboard below it">
+      <img class="i4" src="images/settings.png" width="1920" height="900" alt="Settings screen with resolution, rotation and dark hours">
+      <img class="i5" src="images/status.png" width="1920" height="1080" alt="Status screen with the device ID, the IP address and the text: No page configured">
+    </div>
+    <div class="pick">
+      <label for="s1">All is well</label>
+      <label for="s2">The page is down</label>
+      <label for="s3">Someone types</label>
+      <label for="s4">You set it up</label>
+      <label for="s5">It is brand new</label>
+    </div>
+    <div class="says" aria-live="polite">
+      <p class="i1">Your page, full screen. If the network drops while it is running, it stays where it is.</p>
+      <p class="i2">If the page cannot be opened, the device names the reason and keeps trying. Visitors never see a browser error.</p>
+      <p class="i3">With a touchscreen connected, a keyboard opens for every text field, in English or German.</p>
+      <p class="i4">Ctrl+Alt+S, or five seconds on the top left corner, opens the settings. A PIN keeps visitors out.</p>
+      <p class="i5">A new device shows its ID and IP address, and you can set it up right there without a server.</p>
+    </div>
+  </fieldset>
+</section>
+
+<section class="remote" id="remote">
+  <div class="wrap">
+    <div class="top">
+      <h2>All your screens on one page</h2>
+      <div>
+        <p>The management website runs in one container on your own server. It shows what is on every screen, and upright screens stay upright.</p>
+        <p>To add a device, type the address of the server and a six-digit code on it. From then on you can change its page, rotation, volume and dark hours from your desk, for one device or for several at once.</p>
+      </div>
+    </div>
+    <div class="shots">
+      <figure>
+        <img src="images/overview.png" width="1440" height="1010" loading="lazy" alt="Overview with six devices. One cannot reach its page, one is offline and shows its last picture">
+        <figcaption>Overview with example devices. The pictures refresh only while somebody has the website open.</figcaption>
+      </figure>
+      <figure>
+        <img src="images/phone.png" width="390" height="844" loading="lazy" alt="The same website on a phone, showing one device">
+        <figcaption>One device, on a phone</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="wrap alone" id="unattended">
+  <div>
+    <h2>Made for places where nobody looks after the PC</h2>
+    <p>Kiosk PCs lose power, lose their network and hang behind walls where no one can reach the keyboard.</p>
+  </div>
+  <dl class="facts">
+    <div><dt>Power cuts</dt><dd>The system disk is read-only while it runs, so a pulled plug does not leave it half written. Settings and logins are on their own partition.</dd></div>
+    <div><dt>Frozen devices</dt><dd>A hardware watchdog restarts the PC after 30 seconds. If only the browser hangs or crashes, it starts again on its own.</dd></div>
+    <div><dt>Security updates</dt><dd>Debian's updates, including those for Chromium, are installed at night inside a time window that you choose.</dd></div>
+    <div><dt>Dark hours</dt><dd>The display goes to standby on a schedule, also without a network. Sound goes off with it.</dd></div>
+    <div><dt>Cookie banners</dt><dd>If you want, the device rejects or accepts the banners it recognizes, so that they do not cover the page.</dd></div>
+    <div><dt>Sound</dt><dd>Off until you switch it on. After that, videos play with sound without anybody touching the screen.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap install" id="install">
+  <h2>Installation</h2>
+  <div class="ways">
+    <div>
+      <h3>The device</h3>
+      <p>On a PC with a minimal Debian 13, build the program and run the installer:</p>
+<pre tabindex="0" aria-label="Commands for the device"><code>git clone https://github.com/RayTrunk/FerrumLinuxKiosk
+cd FerrumLinuxKiosk
+./app/build.sh
+sudo ./installer/install.sh</code></pre>
+      <p>Building needs Rust with the target <code>x86_64-unknown-linux-musl</code>. You can also build an ISO that installs everything from a USB stick, see the <a href="https://github.com/RayTrunk/FerrumLinuxKiosk#installation">README</a>.</p>
+      <p class="warn">The ISO erases the first fixed disk of the PC without asking.</p>
+    </div>
+    <div>
+      <h3>The management website</h3>
+      <p>Optional. It needs Docker:</p>
+<pre tabindex="0" aria-label="Commands for the server"><code>git clone https://github.com/RayTrunk/FerrumLinuxKiosk
+cd FerrumLinuxKiosk/server
+docker compose up -d --build</code></pre>
+      <ol>
+        <li>Open <code>https://your-server:8443</code> within 30 minutes and set a password. The browser warns once, because the server makes its own certificate.</li>
+        <li>Choose "Add device" and type the address and the code on the device.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="state">
+    <h3>Where the project stands</h3>
+    <div>
+      <p>Version 0.4.0 runs on a test device with an Intel J4125. There are no releases or ready-made ISO files yet. 4 GB of RAM is recommended.</p>
+      <p>Touchscreens, switching a TV through CEC and several days of continuous operation have not been tested on real hardware. If you try one of them, please <a href="https://github.com/RayTrunk/FerrumLinuxKiosk/issues">open an issue</a> and say how it went.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Copyright (C) 2026 RayTrunk. Free software under the <a href="https://github.com/RayTrunk/FerrumLinuxKiosk/blob/main/LICENSE">AGPL-3.0</a>, without any warranty. The font B612 has its <a href="fonts/B612-LICENSE.txt">own license</a>.</p>
+    <p>Not affiliated with the Debian project.</p>
+  </div>
+</footer>
+</body>
+</html>

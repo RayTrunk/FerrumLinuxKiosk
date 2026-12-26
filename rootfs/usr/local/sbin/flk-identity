@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Sets deterministic hostname & device ID: FLK-<last 6 hex chars of MAC>
+# Sets deterministic hostname & device ID: FLK-<last 6 hex chars of MAC>
 set -euo pipefail
 
 DATA_DIR="/data"

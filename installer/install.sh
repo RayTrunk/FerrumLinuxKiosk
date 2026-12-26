@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Ferrum Linux Kiosk
+# Ferrum Linux Kiosk (FLK)
 # Idempotent installer for Debian 13 (Trixie) Minimal.
 # Can run directly on an installed Debian 13 host or via preseed late_command (--from-installer).
 set -euo pipefail

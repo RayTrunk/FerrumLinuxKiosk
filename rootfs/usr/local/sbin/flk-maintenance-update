@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Nightly security-only maintenance update (safe for Read-Only RootFS + optional daily reboot)
+# Nightly security-only maintenance update (safe for Read-Only RootFS + optional daily reboot)
 set -euo pipefail
 
 CONF="${FLK_CONF:-/etc/flk/flk.conf}"

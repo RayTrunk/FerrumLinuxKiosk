@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Runs a command against the persistent root filesystem, also while the RAM overlay is active.
+# Runs a command against the persistent root filesystem, also while the RAM overlay is active.
 set -euo pipefail
 
 if [[ "$(findmnt -no FSTYPE /)" != "overlay" ]]; then

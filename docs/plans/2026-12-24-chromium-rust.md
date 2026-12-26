@@ -1,6 +1,6 @@
 # FLK rebuild: Chromium and one Rust binary
 
-Status: **approved by the owner on 2026-12-24**. Phase 1 is implemented and passed in a VM, the checks on the test device are open.
+Status: approved by the owner on 2026-12-24. Phases 1 to 4b are done. Phases 5 and 6 are open, and so are the checks with a real touchscreen and the 7-day test.
 
 ## 1. Why
 
@@ -57,7 +57,7 @@ flk-agent.service (root)                 flk-kiosk.service (user kiosk)
 |---|---|---|
 | `flk agent` | MQTT, config, schedule, telemetry, updates, systemd watchdog | Python agent |
 | `flk session` | browser, display, sound, status screen, settings screen, keyboard | `flk-kiosk-start`, `flk-display-ctl`, fallback page |
-| `flk ctl …` | local control, root only | – |
+| `flk ctl …` | local control, root only | none |
 
 These shell scripts stay: `flk-identity`, `flk-maintenance-update`, `flk-ro-setup`, `flk-root-exec`, `flk-rescue-check`. They work and are tested. The rescue script additionally clears the Chromium profile.
 
@@ -102,7 +102,7 @@ Rules:
 - The ID is the FLK device ID (`FLK-` and the last 6 digits of the MAC address), the same one used for remote management.
 - IPv4 addresses of all connected interfaces are listed and update by themselves. If an interface has none, its global IPv6 address is shown.
 - Only the host name of the page appears, never the full address, because it may contain access tokens.
-- Language follows the system locale: German or English.
+- Language is English by default. German can be selected.
 - The next attempts follow after 2, 5, 10, 30 and then every 60 s, and immediately when the network returns.
 
 **No dinosaur:** `flk session` intercepts failed page requests before Chromium draws its error page, and delivers the status screen instead. Tested on the device with a refused connection and an unknown host. The Chromium policy `AllowDinosaurEasterEgg=false` is set as well. Certificate errors take a different path inside Chromium and must be proven in phase 1.
@@ -130,10 +130,10 @@ Rules:
 
 | Value | Effect | Needs |
 |---|---|---|
-| `auto` (default) | `cec` if an adapter is found, and always `signal` | – |
-| `signal` | HDMI/DP signal off, monitor goes to standby by itself | – |
+| `auto` (default) | `cec` if an adapter is found, and always `signal` | none |
+| `signal` | HDMI/DP signal off, monitor goes to standby by itself | none |
 | `cec` | standby and wake-up command to a TV | CEC adapter |
-| `black` | black picture, page and signal keep running, backlight stays on | – |
+| `black` | black picture, page and signal keep running, backlight stays on | none |
 
 - CEC: Intel's HDMI ports normally do not offer it, and the test device has none. Debian's kernel supports DisplayPort-to-HDMI adapters that pass CEC through, and USB adapters from Pulse-Eight. FLK uses whatever appears as `/dev/cec*`.
 - All methods follow the same schedule with start, end and weekdays.
@@ -145,7 +145,7 @@ Rules:
 ### 4.5 On-screen keyboard (OSK)
 - It can be switched on and off in the settings: `on` always, `off` never, `auto` (default) only if a touchscreen is present.
 - It opens when a text field gets the focus, and closes on the hide key or when the focus is lost.
-- Layouts German (default, with umlauts, ß and €) and English. Number, phone, email and web address fields get a suitable layout.
+- Layouts English (default) and German with umlauts, ß and €. Number, phone, email and web address fields get a suitable layout.
 - It appears in the half of the screen that was not touched, so that it does not cover the field.
 - FLK draws the keyboard itself, on a layer of the compositor above the browser. Inside the page it would be dead as soon as the page opens a modal dialog, such as a login. Pages can neither see nor cover it. It also works in embedded pages of other hosts.
 - It disappears after 60 s without a key, because a visitor who leaves does not close it.
@@ -179,12 +179,12 @@ All of this is available through the server (MQTT/API), locally with `flk ctl` a
 | `player_url` | http(s) address or empty | empty | `PLAYER_URL` | empty allowed |
 | `engine` | `chromium`, `cog` | `chromium` | `ENGINE` | yes |
 | `resolution` | `auto`, `1920x1080`, `1920x1080@50` | `auto` | `DISPLAY_RESOLUTION` | refresh rate always effective |
-| `rotation` | 0, 90, 180, 270 | 0 | `DISPLAY_ROTATION` | – |
-| `display_power` | `on`, `off`, `schedule` | `on` | `DISPLAY_POWER` | – |
-| `schedule` | `dark_start`, `dark_end`, `days` | 22:00–06:00 | `DARK_START`, `DARK_END` | – |
+| `rotation` | 0, 90, 180, 270 | 0 | `DISPLAY_ROTATION` | none |
+| `display_power` | `on`, `off`, `schedule` | `on` | `DISPLAY_POWER` | none |
+| `schedule` | `dark_start`, `dark_end`, `days` | 22:00 to 06:00 | `DARK_START`, `DARK_END` | none |
 | `display_off_method` | `auto`, `signal`, `cec`, `black` | `auto` | `DISPLAY_OFF_METHOD` | yes |
 | `display_ddc` | true, false | false | `DISPLAY_DDC` | yes |
-| `volume` | 0–100 | 40 | `VOLUME` | yes |
+| `volume` | 0 to 100 | 40 | `VOLUME` | yes |
 | `muted` | true, false | **true** (sound off) | `MUTED` | yes |
 | `audio_output` | `auto`, `hdmi`, `analog` | `auto` | `AUDIO_OUTPUT` | yes |
 | `local_volume_keys` | true, false | false | `LOCAL_VOLUME_KEYS` | yes |
@@ -201,17 +201,17 @@ All of this is available through the server (MQTT/API), locally with `flk ctl` a
 
 | Command | Parameter | Effect |
 |---|---|---|
-| `set_volume` | `value` 0–100 | sets the volume |
+| `set_volume` | `value` 0 to 100 | sets the volume |
 | `volume_up`, `volume_down` | `step`, default 5 | changes the volume |
-| `mute`, `unmute` | – | switches sound off or on |
-| `display_on`, `display_off` | – | switches the display |
-| `reload` | – | reloads the page (previously restarted the service) |
-| `restart_browser` | – | restarts Chromium |
-| `screenshot` | – | picture of the screen, JPEG, at most 960 px wide and 512 KB |
+| `mute`, `unmute` | none | switches sound off or on |
+| `display_on`, `display_off` | none | switches the display |
+| `reload` | none | reloads the page (previously restarted the service) |
+| `restart_browser` | none | restarts Chromium |
+| `screenshot` | none | picture of the screen, JPEG, at most 960 px wide and 512 KB |
 | `identify` | `seconds`, default 30 | shows the device ID and IP over the running page |
-| `set_pin` | `pin` 4–8 digits | sets the PIN for the settings screen |
+| `set_pin` | `pin` 4 to 8 digits | sets the PIN for the settings screen |
 | `update_now` | `scope`: `system` (default), `browser`, `app` | starts an update |
-| `logs`, `ping`, `reboot` | – | unchanged |
+| `logs`, `ping`, `reboot` | none | unchanged |
 
 **Precedence:** a command applies until the matching setting changes, the schedule switches (display only) or the device restarts. This is how `display_on` and `display_off` already work today. An unchanged `config` resent by the broker does not end a command.
 
@@ -223,7 +223,7 @@ Every command gets an acknowledgement with `id`, `ok` and `detail`. Values outsi
 
 ### 5.4 Changes on the server
 - `DeviceConfig` and `DeviceCommand` get the fields and commands above with the same limits.
-- New: `GET …/devices/{id}/screenshot` returns the latest picture. Only one per device is kept in memory.
+- New: `GET .../devices/{id}/screenshot` returns the latest picture. Only one per device is kept in memory.
 - The PIN is sent as a command and not as a retained setting, so that it does not stay on the broker.
 - Topics and access rules stay the same. Old devices keep working and report new commands as unknown.
 - The server stays Python in this rebuild.
@@ -245,7 +245,7 @@ The root filesystem **stays read-only**. It is only writable for the moment in w
 4. After 3 failed starts or 5 minutes without success, `previous` returns, the version is blocked and reported in `last_rollback`.
 5. The version from the ISO stays in `/usr/lib/flk/` as the last resort. A small start script selects the version, so that this still works if a new binary does not start at all.
 
-`APP_UPDATE_URL` points to the latest GitHub release and can be changed for own servers. Empty means no app updates. **Devices can only load releases that are public.** While the repository is private, app updates stay off, because otherwise every device would carry a GitHub access key. This has to be decided before phase 5: make the repository public, or publish only the packages in a second, public repository.
+`APP_UPDATE_URL` points to the latest GitHub release and can be changed for own servers. Empty means no app updates. **Devices can only load releases that are public.** The repository has been public since 2026-12-27, so no device needs a GitHub access key.
 
 Releases are built and signed by CI from a version tag. They are never created automatically from every commit. The private signing key never belongs on a device or in the repository.
 
@@ -276,7 +276,7 @@ Each phase is its own branch and is merged only after its checks pass on the tes
 
 For people who host the server themselves: one account, one container, no tenants visible. The overview is a wall with the screens of all devices, upright ones stay upright. The topics keep the tenant, so that a hosted version stays possible.
 
-[Overview](admin/1-overview.png), [device](admin/2-device.png), [several devices](admin/3-selection.png), [adding a device](admin/4-add.png), [first start](admin/5-first-start.png), [light](admin/6-light.png), [phone](admin/7-phone.png)
+Pictures of the finished website: [overview](../images/overview.png), [device](../images/device.png), [phone](../images/phone.png)
 
 ### Installer screens (approved on 2026-12-26)
 
@@ -324,10 +324,10 @@ These could change details, but not the design:
 Confirmed by the owner on 2026-12-24: device ID on the status screen, running page stays when the connection drops, sound off by default, 4 GB RAM, on-screen keyboard switchable, dark period by signal, CEC or black picture, rotation and resolution selectable, permanent logins, system updates from Debian and app updates from GitHub, design rules in 4.7, copyright line only on the settings screen.
 
 Made in this plan and approved with it:
-1. `sway` instead of Weston, own keyboard with German as default.
+1. `sway` instead of Weston, own keyboard. Its default was German at first and is English since 2026-12-26.
 2. Settings screen directly on the device, protected by a PIN.
 3. Volume 40 % once sound is switched on, volume keys on attached keyboards off.
 4. `reload` only reloads the page, `restart_browser` is the hard way.
 5. The server remains Python for now.
 
-Open until phase 5: which public GitHub repository delivers the app packages.
+Decided on 2026-12-27: the project is public under the AGPL-3.0. Its releases can deliver the app packages in phase 5.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Checks mounted USB media for flk-reclaim.flag to reset device pairing locally
+# Checks mounted USB media for flk-reclaim.flag to reset device pairing locally
 set -euo pipefail
 
 for dev in /dev/sd*1 /dev/nvme*p1; do

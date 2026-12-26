@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Ferrum Linux Kiosk
+# Ferrum Linux Kiosk (FLK)
 # Builds an unattended bootable Debian 13 (Trixie) USB installer ISO with preseed + FLK payload.
 set -euo pipefail
 

@@ -1,4 +1,4 @@
-# FLK – Ferrum Linux Kiosk Plymouth script
+# Ferrum Linux Kiosk (FLK) Plymouth script
 Window.SetBackgroundTopColor(0.043, 0.059, 0.078);
 Window.SetBackgroundBottomColor(0.031, 0.039, 0.055);
 

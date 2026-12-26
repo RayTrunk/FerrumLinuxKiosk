@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Helper to toggle Read-Only RootFS with tmpfs OverlayFS via initramfs-tools
+# Helper to toggle Read-Only RootFS with tmpfs OverlayFS via initramfs-tools
 set -euo pipefail
 
 ACTION="${1:---status}"

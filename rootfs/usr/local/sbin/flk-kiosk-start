@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FLK – Starts the kiosk: Chromium on sway, or Cog (WPE WebKit) with ENGINE=cog
+# Starts the kiosk: Chromium on sway, or Cog (WPE WebKit) with ENGINE=cog
 set -euo pipefail
 
 CONF="${FLK_CONF:-/etc/flk/flk.conf}"
