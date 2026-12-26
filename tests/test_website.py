@@ -39,7 +39,7 @@ class FakeDevice(Client):
         self.settings = {
             "player_url": "https://signage.example.com/", "resolution": "auto", "rotation": 0, "display_power": "on",
             "schedule": {"dark_start": "22:00", "dark_end": "06:00", "days": []}, "display_off_method": "auto", "volume": 40, "muted": True,
-            "audio_output": "auto", "local_volume_keys": False, "osk": "auto", "osk_layout": "de", "save_passwords": True,
+            "audio_output": "auto", "local_volume_keys": False, "osk": "auto", "osk_layout": "de", "language": "en", "cookie_banner": "off", "save_passwords": True,
         }  # fmt: skip
         super().__init__(server, device_id, server.add(device_id))
         self.base = f"flk/default/{device_id}"
@@ -146,6 +146,8 @@ def page(server):
 @pytest.fixture(scope="module")
 def devices(server, page):
     """Signs in on the website, then adds two devices."""
+    page.sees("Set a password")  # English is the default, also in a German browser
+    page.js("localStorage.setItem('lang', 'de'); location.reload()")
     page.sees("Passwort festlegen")
     page.picture("5-start")
     page.type("#p1", "kurz")
@@ -248,9 +250,16 @@ def test_every_setting_reaches_the_device(page, devices):
     page.click("[data-key=osk_layout] [data-seg=en]")
     done("osk_layout", "en")
 
+    open_tab(page, device, "device")
+    page.click("[data-key=language] [data-seg=de]")
+    done("language", "de")
+
     open_tab(page, device, "page")
     page.click("[data-sw=save_passwords]")
     done("save_passwords", False)
+    page.click("[data-key=cookie_banner] [data-seg=reject]")
+    done("cookie_banner", "reject")
+    page.sees("Lehnt alles ab, was nicht nötig ist.")
     page.type("#url", "file:///etc/passwd")
     page.click("[data-do=open]")
     page.sees("Diese Adresse ist nicht gültig.")
@@ -355,6 +364,11 @@ def test_search_and_several_devices_at_once(page, devices):
     page.type("#v", "15")
     page.click("#ask .main")
     until(lambda: all(d.settings["volume"] == 15 and not d.settings["muted"] for d in devices))
+    page.click("[data-do=all-set]")
+    page.js(change, "cookie_banner")
+    page.js("document.querySelector('#v').value = 'accept'")
+    page.click("#ask .main")
+    until(lambda: all(d.settings["cookie_banner"] == "accept" for d in devices))
     page.click("[data-do=none]")
     until(lambda: "ausgewählt" not in page.text())
 

@@ -1,5 +1,5 @@
 //! What can be configured, and what the browser session needs to know of it.
-use crate::config::{is_mode, is_page, AudioOutput, Av1, Config, Engine, OffMethod, Osk, OskLayout, Power};
+use crate::config::{is_mode, is_page, AudioOutput, Av1, Config, CookieBanner, Engine, Language, OffMethod, Osk, OskLayout, Power};
 use crate::schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,7 +18,9 @@ pub fn check(name: &str, value: &Value) -> Result<Option<Entries>, &'static str>
         "mode" if text == Some("wayland-osk") => return Ok(Some(vec![("MODE", "wayland-osk".into()), ("OSK", "on".into())])),
         "mode" => ("MODE", choice(&["drm"], "must be drm or wayland-osk")?),
         "osk" => ("OSK", choice(Osk::NAMES, "must be auto, on or off")?),
-        "osk_layout" => ("OSK_LAYOUT", choice(OskLayout::NAMES, "must be de or en")?),
+        "osk_layout" => ("OSK_LAYOUT", choice(OskLayout::NAMES, "must be en or de")?),
+        "language" => ("UI_LANGUAGE", choice(Language::NAMES, "must be en or de")?),
+        "cookie_banner" => ("COOKIE_BANNER", choice(CookieBanner::NAMES, "must be off, reject or accept")?),
         "player_url" => {
             let url = text.filter(|t| t.is_empty() || is_page(t));
             ("PLAYER_URL", url.ok_or("must be an http or https address, or empty")?.into())
@@ -89,6 +91,8 @@ pub struct Settings {
     pub osk: Osk,
     pub osk_layout: OskLayout,
     pub av1: Av1,
+    pub cookie_banner: CookieBanner,
+    pub language: Language,
 }
 
 impl Settings {
@@ -112,6 +116,8 @@ impl Settings {
             osk: config.osk,
             osk_layout: config.osk_layout,
             av1: config.av1,
+            cookie_banner: config.cookie_banner,
+            language: config.language,
         }
     }
 }
@@ -139,6 +145,8 @@ mod tests {
             ("volume", json!(0), "VOLUME", "0"),
             ("volume", json!(100), "VOLUME", "100"),
             ("muted", json!(false), "MUTED", "false"),
+            ("cookie_banner", json!("reject"), "COOKIE_BANNER", "reject"),
+            ("language", json!("de"), "UI_LANGUAGE", "de"),
         ] {
             assert_eq!(check(name, &value), Ok(Some(vec![(key, text.to_string())])), "{name}");
         }
@@ -174,6 +182,8 @@ mod tests {
             ("volume", json!(true)),
             ("muted", json!("false")),
             ("av1", json!("maybe")),
+            ("cookie_banner", json!(true)),
+            ("language", json!("fr")),
             ("PLAYER_URL", json!("https://x/")),
         ] {
             assert!(check(name, &value).is_err(), "{name} {value}");

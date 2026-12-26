@@ -100,6 +100,7 @@ def test_every_new_setting_reaches_the_device(http, broker):
     settings = {
         "engine": "chromium", "player_url": "", "resolution": "auto", "display_off_method": "black", "display_ddc": True,
         "volume": 0, "muted": False, "audio_output": "hdmi", "local_volume_keys": True, "osk": "on", "osk_layout": "en",
+        "language": "de", "cookie_banner": "reject",
         "save_passwords": False, "av1": "off",
     }  # fmt: skip
     res = config(http, **settings)
@@ -111,7 +112,7 @@ def test_every_new_setting_reaches_the_device(http, broker):
     "setting",
     [
         {"volume": 101}, {"volume": -1}, {"volume": "40"}, {"volume": True}, {"muted": "false"}, {"player_url": "file:///x"},
-        {"player_url": "https://x/a b"}, {"resolution": "big"}, {"rotation": 45}, {"osk": "maybe"}, {"volumne": 40},
+        {"player_url": "https://x/a b"}, {"resolution": "big"}, {"rotation": 45}, {"osk": "maybe"}, {"language": "fr"}, {"cookie_banner": True}, {"volumne": 40},
     ],
 )  # fmt: skip
 def test_invalid_settings_are_rejected(http, broker, setting):

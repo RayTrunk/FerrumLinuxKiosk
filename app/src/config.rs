@@ -28,6 +28,9 @@ pub struct Config {
     pub osk: Osk,
     pub osk_layout: OskLayout,
     pub save_passwords: bool,
+    pub cookie_banner: CookieBanner,
+    /// Language of the status screen, the settings screen and the on-screen keyboard.
+    pub language: Language,
     pub av1: Av1,
 }
 
@@ -59,7 +62,9 @@ choice!(Power { On = "on", Off = "off", Schedule = "schedule" });
 choice!(OffMethod { Auto = "auto", Signal = "signal", Cec = "cec", Black = "black" });
 choice!(AudioOutput { Auto = "auto", Hdmi = "hdmi", Analog = "analog" });
 choice!(Osk { Auto = "auto", On = "on", Off = "off" });
-choice!(OskLayout { De = "de", En = "en" });
+choice!(OskLayout { En = "en", De = "de" });
+choice!(CookieBanner { Off = "off", Reject = "reject", Accept = "accept" });
+choice!(Language { En = "en", De = "de" });
 choice!(Av1 { Auto = "auto", On = "on", Off = "off" });
 
 pub fn parse_shell(text: &str) -> HashMap<String, String> {
@@ -140,6 +145,8 @@ impl Config {
             osk: Osk::parse(get("OSK")),
             osk_layout: OskLayout::parse(get("OSK_LAYOUT")),
             save_passwords: get("SAVE_PASSWORDS") != "false",
+            cookie_banner: CookieBanner::parse(get("COOKIE_BANNER")),
+            language: Language::parse(get("UI_LANGUAGE")),
             av1: Av1::parse(get("AV1")),
         }
     }
@@ -190,6 +197,10 @@ mod tests {
         assert_eq!(c.url, None);
         assert_eq!((c.rotation, c.volume, c.muted, c.av1), (0, 40, true, Av1::Auto));
         assert_eq!(c.resolution, None);
+        assert_eq!(
+            (c.language, c.osk_layout, c.cookie_banner),
+            (Language::En, OskLayout::En, CookieBanner::Off)
+        );
     }
 
     #[test]

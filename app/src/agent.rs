@@ -479,6 +479,8 @@ impl Agent {
             "local_volume_keys": c.local_volume_keys,
             "osk": c.osk.name(),
             "osk_layout": c.osk_layout.name(),
+            "cookie_banner": c.cookie_banner.name(),
+            "language": c.language.name(),
             "save_passwords": c.save_passwords,
             "av1": c.av1.name(),
         })

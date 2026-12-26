@@ -173,7 +173,7 @@ sudo flk ctl screenshot /tmp/screen.jpg
 ## MQTT topics
 
 - `flk/<tenant>/<device_id>/state` *(retained, LWT)*: status, IP, MAC, temperature, CPU/RAM, read-only state, display and its modes, sound, page and browser, last update
-- `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `osk` (`auto`/`on`/`off`), `osk_layout` (`de`/`en`), `save_passwords`, `av1`, `engine`, and `mode` for Cog
+- `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `osk` (`auto`/`on`/`off`), `osk_layout` (`en`/`de`), `language` (`en`/`de`), `cookie_banner` (`off`/`reject`/`accept`), `save_passwords`, `av1`, `engine`, and `mode` for Cog
 - `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `screenshot`, `update_now`, `logs`, `ping`, `reboot`
 - `flk/<tenant>/<device_id>/cmd/ack`: acknowledgement and result
 
@@ -187,7 +187,20 @@ Notes:
 - While the display is off, sound is off as well.
 - `display_on` and `display_off` apply until the schedule switches, `display_power` or `schedule` changes, or the device restarts.
 - `days` (0 = Monday) is the day on which the dark window starts. Friday 22:00 to 06:00 therefore ends early on Saturday.
+- `language` is the language of the status screen, the settings screen and the on-screen keyboard. It does not change the language that pages are shown in.
 - `rotation` matches a monitor that is turned clockwise. `resolution` is `auto` or a mode from `display_modes`, for example `1920x1080@50`. If the display does not offer it, the current one stays and the acknowledgement says so.
+
+## Cookie banners
+
+With `cookie_banner=reject` or `accept`, the device answers cookie banners by itself. It knows the banners of more than 2000 services and websites, and recognizes many others by their text.
+
+- `reject` declines everything that is not necessary. It is usually enough, because the banner disappears and the page tracks less.
+- `accept` agrees to everything. It is needed only if parts of the page are missing otherwise, such as maps or embedded videos. The operator of the device agrees here, not the visitor in front of it.
+- A banner that is not recognized stays on screen. Answer it once with a mouse or keyboard, the page then remembers it.
+- If a page loads again after every answer and keeps asking, the device leaves it alone for ten minutes.
+- Changing the setting restarts the browser.
+
+`app/cookies/update.sh <version>` brings newer rules from [autoconsent](https://github.com/duckduckgo/autoconsent).
 
 ## License
 
@@ -195,4 +208,4 @@ Copyright (C) 2026 RayTrunk
 
 FLK, including the management server, is free software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). It comes without any warranty. If you run a modified version of the server for others over a network, you have to offer them its source code.
 
-Debian and the packages installed with FLK keep their own licenses. The font B612 in `app/assets` is licensed under the SIL Open Font License, see `app/assets/B612-LICENSE.txt`.
+Debian and the packages installed with FLK keep their own licenses. The font B612 in `app/assets` is licensed under the SIL Open Font License, see `app/assets/B612-LICENSE.txt`. `app/cookies/consent.js` and `app/cookies/rules.txt` contain autoconsent by DuckDuckGo under the Mozilla Public License 2.0, see `app/cookies/LICENSE-autoconsent.txt`.

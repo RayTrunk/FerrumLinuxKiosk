@@ -24,7 +24,7 @@ from broker import ADMIN, SERVER_NAME, TENANT, Broker, hash_password
 from pairing import Pairing, Refused
 from store import SESSION_SECONDS, Store
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 # The port under which devices reach the broker.
 MQTT_PORT = int(os.getenv("FLK_MQTT_PORT", "8883"))
 # Optional, for other programs that use the API.
@@ -113,7 +113,9 @@ class DeviceConfig(BaseModel):
     audio_output: Literal["auto", "hdmi", "analog"] | None = None
     local_volume_keys: bool | None = Field(default=None, strict=True)
     osk: Literal["auto", "on", "off"] | None = None
-    osk_layout: Literal["de", "en"] | None = None
+    osk_layout: Literal["en", "de"] | None = None
+    language: Literal["en", "de"] | None = None  # of the status screen, the settings screen and the on-screen keyboard
+    cookie_banner: Literal["off", "reject", "accept"] | None = None
     save_passwords: bool | None = Field(default=None, strict=True)
     av1: Literal["auto", "on", "off"] | None = None
     debug_inspector: bool | None = None  # only has an effect on devices before version 0.2

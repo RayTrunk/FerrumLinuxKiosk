@@ -189,7 +189,9 @@ All of this is available through the server (MQTT/API), locally with `flk ctl` a
 | `audio_output` | `auto`, `hdmi`, `analog` | `auto` | `AUDIO_OUTPUT` | yes |
 | `local_volume_keys` | true, false | false | `LOCAL_VOLUME_KEYS` | yes |
 | `osk` | `auto`, `on`, `off` | `auto` | `OSK` | yes |
-| `osk_layout` | `de`, `en` | `de` | `OSK_LAYOUT` | yes |
+| `osk_layout` | `en`, `de` | `en` | `OSK_LAYOUT` | yes |
+| `language` | `en`, `de` | `en` | `UI_LANGUAGE` | yes |
+| `cookie_banner` | `off`, `reject`, `accept` | `off` | `COOKIE_BANNER` | yes |
 | `save_passwords` | true, false | true | `SAVE_PASSWORDS` | yes |
 | `av1` | `auto`, `on`, `off` | `auto` | `AV1` | yes |
 

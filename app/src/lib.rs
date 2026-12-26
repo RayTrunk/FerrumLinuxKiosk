@@ -3,6 +3,7 @@ pub mod cdp;
 pub mod codecs;
 pub mod config;
 pub mod control;
+pub mod cookies;
 pub mod ctl;
 pub mod hardware;
 pub mod link;

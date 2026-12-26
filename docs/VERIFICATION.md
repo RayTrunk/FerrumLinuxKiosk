@@ -37,6 +37,10 @@
 - [ ] After a manual `sudo /usr/local/sbin/flk-maintenance-update`, `/` is `ro` again
 - [ ] Hardware watchdog is active (`systemctl show -p RuntimeWatchdogUSec`)
 
+## Cookie banners
+- [ ] With `cookie_banner=reject`, a page with a known banner shows no banner a few seconds after loading
+- [ ] With `cookie_banner=accept`, embedded content of that page appears
+
 ## Remote management
 - [ ] A device connects with address and code, typed on its settings screen, and appears on the website
 - [ ] It connects again by itself after a restart of the server and after a restart of the device

@@ -116,7 +116,7 @@ output { width: 4em; text-align: right; font-size: 28px; }
 'use strict';
 const DEVICE = /*DEVICE*/;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const de = DEVICE.lang === 'de', t = (a, b) => de ? a : b;
+let de = DEVICE.lang === 'de'; const t = (a, b) => de ? a : b;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const stage = $('#stage');
 
@@ -140,13 +140,14 @@ const row = (l, h, c, x = '') => `<div class="row ${x}"><div><div class="l">${l}
 const act = (k, l, x = '') => `<button class="act ${x}" data-do="${k}">${l}</button>`;
 
 const PANES = {
-  page: [t('Seite', 'Page'), () => `<div class="row full"><label class="l" for="url">${t('Adresse', 'Address')}</label><div class="url-line"><input class="field url" id="url" type="url" value="${esc(typed ?? S.player_url)}" placeholder="https://" autocomplete="off" spellcheck="false">${act('open', t('Öffnen', 'Open'), 'main')}</div></div>`
+  page: [() => t('Seite', 'Page'), () => `<div class="row full"><label class="l" for="url">${t('Adresse', 'Address')}</label><div class="url-line"><input class="field url" id="url" type="url" value="${esc(typed ?? S.player_url)}" placeholder="https://" autocomplete="off" spellcheck="false">${act('open', t('Öffnen', 'Open'), 'main')}</div></div>`
     + row(t('Passwörter speichern', 'Save passwords'), t('Wer die Festplatte ausbaut, kann sie lesen. An öffentlichen Orten besser ausschalten.', 'Whoever removes the disk can read them. Better switched off in public places.'), sw('save_passwords', S.save_passwords, t('Passwörter speichern', 'Save passwords')))
+    + row(t('Cookie-Banner', 'Cookie banners'), { off: t('Banner bleiben stehen, bis jemand sie beantwortet.', 'Banners stay until somebody answers them.'), reject: t('Lehnt alles ab, was nicht nötig ist. Unbekannte Banner bleiben stehen.', 'Rejects everything that is not necessary. Unknown banners stay.'), accept: t('Stimmt allem zu, auch dem Tracking. Unbekannte Banner bleiben stehen.', 'Agrees to everything, including tracking. Unknown banners stay.') }[S.cookie_banner], seg('cookie_banner', t('Cookie-Banner', 'Cookie banners'), [['off', t('Anzeigen', 'Show')], ['reject', t('Ablehnen', 'Reject')], ['accept', t('Akzeptieren', 'Accept')]]), 'stack')
     + row(t('Seite neu laden', 'Reload the page'), '', act('reload', t('Neu laden', 'Reload')))],
-  sound: [t('Ton', 'Sound'), () => row(t('Ton', 'Sound'), '', sw('sound', !S.muted, t('Ton', 'Sound')))
+  sound: [() => t('Ton', 'Sound'), () => row(t('Ton', 'Sound'), '', sw('sound', !S.muted, t('Ton', 'Sound')))
     + row(t('Lautstärke', 'Volume'), '', `<div class="pair"><input type="range" min="0" max="100" value="${S.volume}" style="--v:${S.volume}%" aria-label="${t('Lautstärke', 'Volume')}" ${S.muted ? 'disabled' : ''}><output>${S.volume} %</output></div>`, 'stack ' + (S.muted ? 'off' : ''))
     + row(t('Ausgabe', 'Output'), t('Automatisch nimmt den Bildschirm, wenn er Ton unterstützt.', 'Automatic uses the display if it supports sound.'), seg('audio_output', t('Ausgabe', 'Output'), [['auto', t('Automatisch', 'Automatic')], ['hdmi', t('Bildschirm', 'Display')], ['analog', t('Klinke', 'Headphone jack')]]), 'stack')],
-  display: [t('Bildschirm', 'Display'), () => {
+  display: [() => t('Bildschirm', 'Display'), () => {
     const now = D.display_resolution ? ` (${mode(`${D.display_resolution}@${D.refresh_hz}`)})` : '', auto = t('Automatisch', 'Automatic') + (S.resolution === 'auto' ? now : '');
     const modes = D.display_modes ?? [], all = S.resolution === 'auto' || modes.includes(S.resolution) ? modes : [S.resolution, ...modes];
     const hint = { auto: t('Signal aus, dazu CEC, falls ein Adapter vorhanden ist.', 'Signal off, and CEC if there is an adapter.'), signal: t('Der Bildschirm geht selbst in Standby.', 'The display goes to standby by itself.'), cec: D.cec_present ? t('Der Fernseher wird aus- und eingeschaltet.', 'The TV is switched off and on.') : t('Kein CEC-Adapter gefunden. Bis einer angeschlossen ist, bleibt der Bildschirm an.', 'No CEC adapter found. The display stays on until there is one.'), black: t('Die Seite läuft weiter, die Hintergrundbeleuchtung bleibt an.', 'The page keeps running, the backlight stays on.') };
@@ -155,9 +156,10 @@ const PANES = {
     + row(t('Nachts dunkel', 'Dark at night'), '', sw('dark', S.display_power === 'schedule', t('Nachts dunkel', 'Dark at night')))
     + (S.display_power !== 'schedule' ? '' : row(t('Zeitspanne', 'Time span'), '', `<div class="pair"><input class="field time" type="time" data-time="dark_start" value="${S.schedule.dark_start}" aria-label="${t('Dunkel ab', 'Dark from')}"><span>${t('bis', 'to')}</span><input class="field time" type="time" data-time="dark_end" value="${S.schedule.dark_end}" aria-label="${t('Dunkel bis', 'Dark until')}"></div>`, 'stack')
     + row(t('Art', 'Method'), hint[S.display_off_method], seg('display_off_method', t('Art', 'Method'), [['auto', t('Automatisch', 'Automatic')], ['signal', t('Signal aus', 'Signal off')], ['cec', 'CEC'], ['black', t('Schwarz', 'Black')]]), 'stack')); }],
-  keyboard: [t('Tastatur', 'Keyboard'), () => row(t('Bildschirmtastatur', 'On-screen keyboard'), { auto: t('Erscheint nur, wenn ein Touchscreen angeschlossen ist.', 'Appears only if a touchscreen is connected.'), on: t('Erscheint immer, wenn ein Textfeld ausgewählt wird.', 'Appears whenever a text field is selected.'), off: t('Erscheint nie.', 'Never appears.') }[S.osk], seg('osk', t('Bildschirmtastatur', 'On-screen keyboard'), [['auto', t('Automatisch', 'Automatic')], ['on', t('Ein', 'On')], ['off', t('Aus', 'Off')]]), 'stack')
-    + row(t('Belegung', 'Layout'), '', seg('osk_layout', t('Belegung', 'Layout'), [['de', t('Deutsch', 'German')], ['en', t('Englisch', 'English')]]), 'stack')],
-  device: [t('Gerät', 'Device'), () => [[t('Geräte-ID', 'Device ID'), DEVICE.id], ...DEVICE.links, ['FLK', D.app_version], ['Chromium', (D.browser_version ?? '').replace('Chromium ', '')], ['System', t('Basiert auf Debian 13', 'Based on Debian 13')]].map(([a, b]) => row(a, '', `<span class="value">${esc(b)}</span>`)).join('')
+  keyboard: [() => t('Tastatur', 'Keyboard'), () => row(t('Bildschirmtastatur', 'On-screen keyboard'), { auto: t('Erscheint nur, wenn ein Touchscreen angeschlossen ist.', 'Appears only if a touchscreen is connected.'), on: t('Erscheint immer, wenn ein Textfeld ausgewählt wird.', 'Appears whenever a text field is selected.'), off: t('Erscheint nie.', 'Never appears.') }[S.osk], seg('osk', t('Bildschirmtastatur', 'On-screen keyboard'), [['auto', t('Automatisch', 'Automatic')], ['on', t('Ein', 'On')], ['off', t('Aus', 'Off')]]), 'stack')
+    + row(t('Belegung', 'Layout'), '', seg('osk_layout', t('Belegung', 'Layout'), [['en', t('Englisch', 'English')], ['de', t('Deutsch', 'German')]]), 'stack')],
+  device: [() => t('Gerät', 'Device'), () => [[t('Geräte-ID', 'Device ID'), DEVICE.id], ...DEVICE.links.map(l => [l.wireless ? t('WLAN', 'Wi-Fi') : 'LAN', l.address ?? t('nicht verbunden', 'not connected')]), ['FLK', D.app_version], ['Chromium', (D.browser_version ?? '').replace('Chromium ', '')], ['System', t('Basiert auf Debian 13', 'Based on Debian 13')]].map(([a, b]) => row(a, '', `<span class="value">${esc(b)}</span>`)).join('')
+    + row(t('Sprache', 'Language'), '', seg('language', t('Sprache', 'Language'), [['en', 'English'], ['de', 'Deutsch']]))
     + server()
     + row(t('PIN für die Einstellungen', 'PIN for the settings'), D.settings_pin_set ? '' : t('Ohne PIN lassen sich die Einstellungen hier nicht mehr öffnen, sobald eine Seite läuft.', 'Without a PIN the settings cannot be opened here once a page is running.'), act('pin', D.settings_pin_set ? t('PIN ändern', 'Change PIN') : t('PIN festlegen', 'Set PIN')))
     + row('Updates', t('Installiert werden sie sonst jede Nacht um 3 Uhr.', 'They are otherwise installed every night at 3.'), act('update', t('Jetzt installieren', 'Install now')))
@@ -176,7 +178,7 @@ function draw() {
   shown = JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set, D.server]);
   const [title, pane] = PANES[sect], old = $('.pane')?.scrollTop ?? 0;
   stage.innerHTML = `<section class="settings"><header class="top"><h1>${t('Einstellungen', 'Settings')}</h1><span class="id mono">${esc(DEVICE.id)}</span>${act('done', t('Fertig', 'Done'))}</header>
-  <nav class="nav" aria-label="${t('Bereiche', 'Sections')}">${Object.entries(PANES).map(([k, [l]]) => `<button data-sect="${k}" aria-current="${k === sect}">${l}</button>`).join('')}</nav><div class="pane"><h2>${title}</h2><p class="alert" role="alert">${esc(message)}</p>${pane()}</div><footer class="foot">(C) R. Trunk</footer></section>`;
+  <nav class="nav" aria-label="${t('Bereiche', 'Sections')}">${Object.entries(PANES).map(([k, [l]]) => `<button data-sect="${k}" aria-current="${k === sect}">${l()}</button>`).join('')}</nav><div class="pane"><h2>${title()}</h2><p class="alert" role="alert">${esc(message)}</p>${pane()}</div><footer class="foot">(C) R. Trunk</footer></section>`;
   $('.pane').scrollTop = old;
 }
 function again(q) { draw(); $(q)?.focus(); }
@@ -230,11 +232,11 @@ function newPin(done, skip) {
   first();
 }
 
-const NAMES = { player_url: t('Diese Adresse ist nicht gültig. Sie muss mit https:// oder http:// beginnen.', 'This address is not valid. It must start with https:// or http://.') };
+const NAMES = { player_url: () => t('Diese Adresse ist nicht gültig. Sie muss mit https:// oder http:// beginnen.', 'This address is not valid. It must start with https:// or http://.') };
 function problem(r) {
   if (!r) return t('FLK antwortet nicht. Bitte noch einmal versuchen.', 'FLK does not answer. Please try again.');
   const field = Object.keys(r.rejected ?? {})[0];
-  if (field) return NAMES[field] ?? `${field}: ${r.rejected[field]}`;
+  if (field) return NAMES[field]?.() ?? `${field}: ${r.rejected[field]}`;
   const said = [
     [/code is wrong/, t('Der Code ist falsch oder nicht mehr gültig.', 'The code is wrong or not valid any more.')],
     [/must have 6 digits/, t('Der Code hat 6 Ziffern.', 'The code has 6 digits.')],
@@ -246,7 +248,8 @@ function problem(r) {
   if (/does not offer/.test(r.detail)) return t('Der Bildschirm bietet das nicht an.', 'The display does not offer this.');
   return r.detail || t('Das hat nicht geklappt.', 'That did not work.');
 }
-async function load() { const r = await ask('state'); if (r?.ok) { S = r.settings; D = r.state; } else if (r?.why === 'closed') close(); return r; }
+function take(answer) { S = answer.settings; D = answer.state; de = S.language === 'de'; document.documentElement.lang = de ? 'de' : 'en'; }
+async function load() { const r = await ask('state'); if (r?.ok) take(r); else if (r?.why === 'closed') close(); return r; }
 async function save(fields, q) {
   const r = await ask({ config: { fields, trial: false } }); message = r?.ok ? '' : problem(r); await load(); again(q); return !!r?.ok;
 }
@@ -309,7 +312,7 @@ addEventListener('pointermove', e => { const now = `${e.screenX} ${e.screenY}`; 
 addEventListener('resize', fit);
 
 async function enter(answer) {
-  if (answer?.ok) { S = answer.settings; D = answer.state; $('.veil')?.remove(); return draw(); }
+  if (answer?.ok) { take(answer); $('.veil')?.remove(); return draw(); }
   const why = answer?.why, wait = s => t(`Zu viele falsche PINs. Bitte ${Math.ceil(s / 60)} Minuten warten.`, `Too many wrong PINs. Please wait ${Math.ceil(s / 60)} minutes.`);
   if (why === 'pin') return pinPad(t('PIN eingeben', 'Enter the PIN'), t('Öffnen', 'Open'), async pin => {
     const r = await ask({ unlock: { pin } });

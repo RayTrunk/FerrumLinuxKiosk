@@ -5,7 +5,7 @@ use flk::link::Link;
 use flk::page::State;
 use flk::session::{self, Control};
 use flk::settings::Settings;
-use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, status::Lang, touch, wire};
+use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, touch, wire};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -59,7 +59,8 @@ async fn run_session() -> Result<()> {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or("/home/kiosk".into()));
     let options = session::Options {
         device_id: device_id(),
-        lang: Lang::from_locale(&locale()),
+        lang: settings.language,
+        cookies: settings.cookie_banner,
         hide_av1: codecs::hide_av1(settings.av1, gpu.as_deref()),
         profile: home.join("chromium"),
         browser: "/usr/bin/chromium".into(),
@@ -138,6 +139,8 @@ async fn follow_settings(
             let _ = control.send(Control::Keyboard(layout.flatten())).await;
             last_layout = layout;
         }
+        let _ = control.send(Control::Language(wanted.language)).await;
+        let _ = control.send(Control::Cookies(wanted.cookie_banner)).await;
         let _ = control.send(Control::Url(wanted.url)).await;
         let _ = control.send(Control::HideAv1(codecs::hide_av1(wanted.av1, gpu.as_deref()))).await;
         tokio::select! {
@@ -180,13 +183,4 @@ fn device_id() -> String {
             .trim()
             .into(),
     }
-}
-
-fn locale() -> String {
-    let system = || flk::config::parse_shell(&std::fs::read_to_string("/etc/default/locale").unwrap_or_default()).remove("LANG");
-    std::env::var("LANG")
-        .ok()
-        .filter(|l| !l.is_empty() && !l.starts_with("C"))
-        .or_else(system)
-        .unwrap_or_default()
 }

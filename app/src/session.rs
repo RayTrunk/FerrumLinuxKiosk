@@ -1,7 +1,8 @@
 //! Runs Chromium and keeps either the configured page or the status screen in front.
 use crate::cdp::{Cdp, Event};
 use crate::codecs::HIDE_AV1;
-use crate::config::OskLayout;
+use crate::config::{CookieBanner, OskLayout};
+use crate::cookies::{self, Cookies, Reply};
 use crate::net::Link;
 use crate::osk::{Action, Command as Board, Field, Key, Kind};
 use crate::page::{judge, Page, State, Verdict};
@@ -46,6 +47,7 @@ pub struct Options {
     pub state: watch::Sender<State>,
     pub device_id: String,
     pub lang: Lang,
+    pub cookies: CookieBanner,
     pub hide_av1: bool,
     pub profile: PathBuf,
     pub browser: String,
@@ -64,6 +66,9 @@ pub enum Control {
     /// Evaluates a script in the window in front.
     Evaluate(String, oneshot::Sender<Value>),
     Url(Option<String>),
+    Language(Lang),
+    /// Restarts the browser if this is new.
+    Cookies(CookieBanner),
     /// Restarts the browser if this is new.
     HideAv1(bool),
     /// Loads the page again, or tries it at once if it is not on screen. False without a page.
@@ -122,6 +127,7 @@ struct Session<'a> {
     board_shown: bool,
     hide_at: Option<Duration>,
     ignore_focus_until: Duration,
+    cookies: Cookies,
 }
 
 fn without_fragment(url: &str) -> &str {
@@ -213,6 +219,7 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
         board_shown: false,
         hide_at: None,
         ignore_focus_until: Duration::ZERO,
+        cookies: Cookies::default(),
     };
     session.cdp.send("", "Target.setDiscoverTargets", json!({"discover": true}));
 
@@ -233,6 +240,11 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
                 Some(Control::State(reply)) => { let _ = reply.send(session.page.state.clone()); None }
                 Some(Control::Evaluate(script, reply)) => { session.evaluate(script, reply); None }
                 Some(Control::Url(url)) => { session.set_url(url); None }
+                Some(Control::Language(lang)) => { session.options.lang = lang; None }
+                Some(Control::Cookies(wanted)) => {
+                    let new = std::mem::replace(&mut session.options.cookies, wanted) != wanted;
+                    new.then_some(End::Restart("the cookie setting changed"))
+                }
                 Some(Control::HideAv1(hide)) => {
                     let new = std::mem::replace(&mut session.options.hide_av1, hide) != hide;
                     new.then_some(End::Restart("the AV1 setting changed"))
@@ -291,6 +303,12 @@ impl Session<'_> {
         let text = |value: &Value| value.as_str().unwrap_or("").to_string();
         let from_main = !event.session.is_empty() && event.session == self.main_session();
         match event.method.as_str() {
+            "Runtime.executionContextCreated" if self.cookies.world(&event.session, &p["context"]) => {
+                let binding = json!({"name": cookies::BINDING, "executionContextName": cookies::WORLD});
+                self.cdp.send(&event.session, "Runtime.addBinding", binding);
+            }
+            "Runtime.executionContextDestroyed" => self.cookies.gone(&event.session, p["executionContextId"].as_i64()),
+            "Runtime.executionContextsCleared" => self.cookies.gone(&event.session, None),
             "Target.targetCreated" => self.created(&p["targetInfo"]),
             "Target.attachedToTarget" => self.attached(text(&p["sessionId"]), &p["targetInfo"]),
             "Page.windowOpen" => {
@@ -393,6 +411,12 @@ impl Session<'_> {
             "Page.addScriptToEvaluateOnNewDocument",
             json!({"source": NO_CONTEXT_MENU, "runImmediately": true}),
         );
+        if !is_panel && self.options.cookies != CookieBanner::Off {
+            send(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": cookies::SCRIPT, "worldName": cookies::WORLD, "runImmediately": true}),
+            );
+        }
         if self.options.hide_av1 {
             send(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -518,6 +542,7 @@ impl Session<'_> {
         }
         self.options.url = url;
         self.page = Page::new(self.options.url.is_some(), self.page.online());
+        self.cookies.reset();
         self.wanted = None;
         self.status_shown = false;
         self.navigate(STATUS_URL);
@@ -602,9 +627,31 @@ impl Session<'_> {
         let message: Value = serde_json::from_str(p["payload"].as_str().unwrap_or("")).unwrap_or_default();
         match p["name"].as_str() {
             Some("flkAgent") if self.is_panel(session) => self.ask_agent(message),
+            Some(cookies::BINDING) => self.cookie_script(session, p["executionContextId"].as_i64().unwrap_or(0), &message),
             Some("flkFocus") if message["corner"] == true => self.open_panel(),
             Some("flkFocus") => self.focused(session, &p["executionContextId"], &message["focus"]),
             _ => {}
+        }
+    }
+
+    fn cookie_script(&mut self, session: &str, context: i64, message: &Value) {
+        let now = self.now();
+        let evaluate = |script: String, context: i64| json!({"expression": script, "contextId": context, "returnByValue": true});
+        match self.cookies.message(self.options.cookies, message, now) {
+            Some(Reply::Tell(script)) => self.cdp.send(session, "Runtime.evaluate", evaluate(script, context)),
+            Some(Reply::Check(script, id)) => {
+                let Some(page) = self.cookies.page(session, context) else { return };
+                let (cdp, session) = (self.cdp.clone(), session.to_string());
+                tokio::spawn(async move {
+                    let answer = cdp
+                        .call(&session, "Runtime.evaluate", evaluate(format!("!!({script})"), page))
+                        .await
+                        .unwrap_or_default();
+                    let script = cookies::found(&id, answer["result"]["value"] == true);
+                    cdp.send(&session, "Runtime.evaluate", evaluate(script, context));
+                });
+            }
+            None => {}
         }
     }
 
@@ -749,7 +796,11 @@ impl Session<'_> {
         if self.status_shown {
             let body = status::body(&self.view());
             if body != self.status_body {
-                let script = format!("document.querySelector('main').innerHTML = {}", json!(body));
+                let script = format!(
+                    "document.documentElement.lang = '{}'; document.querySelector('main').innerHTML = {}",
+                    self.options.lang.name(),
+                    json!(body)
+                );
                 self.cdp
                     .send(self.main_session(), "Runtime.evaluate", json!({"expression": script}));
                 self.status_body = body;

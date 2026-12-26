@@ -3,7 +3,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const app = $('#app'), API = '/api/v1/', TENANT = `${API}tenants/default/devices/`;
 const remembered = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private window */ } };
-let de = (remembered('lang') ?? navigator.language).startsWith('de');
+let de = remembered('lang') === 'de';
 const t = (a, b) => de ? a : b;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -69,7 +69,7 @@ let view = 'wall', cur = null, tab = 'display', note = '', text = '', only = 'al
 let pairing = null, typed = {}, busy = 0;
 
 const online = d => !!d.state?.online;
-const DEFAULTS = { player_url: '', resolution: 'auto', rotation: 0, display_power: 'on', schedule: { dark_start: '22:00', dark_end: '06:00', days: [] }, display_off_method: 'auto', volume: 40, muted: true, audio_output: 'auto', local_volume_keys: false, osk: 'auto', osk_layout: 'de', save_passwords: true };
+const DEFAULTS = { player_url: '', resolution: 'auto', rotation: 0, display_power: 'on', schedule: { dark_start: '22:00', dark_end: '06:00', days: [] }, display_off_method: 'auto', volume: 40, muted: true, audio_output: 'auto', local_volume_keys: false, osk: 'auto', osk_layout: 'en', language: 'en', cookie_banner: 'off', save_passwords: true };
 const settings = d => ({ ...DEFAULTS, ...d.state?.settings, ...d.pending });
 const tall = d => settings(d).rotation % 180 !== 0;
 const dark = d => online(d) && d.state.display_power === 'off';
@@ -113,10 +113,18 @@ const top_ = page => `<a class="skip" href="#main">${t('Zum Inhalt', 'Skip to co
   <button class="btn main" data-go="add" aria-label="${t('Gerät hinzufügen', 'Add device')}"><span class="wide">${t('Gerät hinzufügen', 'Add device')}</span><span class="narrow">${t('Hinzufügen', 'Add')}</span></button></header>
   ${reachable ? '' : `<p class="offline" role="alert">${t('Der Server antwortet nicht. Die Anzeige ist nicht mehr aktuell.', 'The server does not answer. This page is out of date.')}</p>`}`;
 
+const COOKIES = {
+  off: () => t('Banner bleiben stehen, bis jemand sie beantwortet.', 'Banners stay until somebody answers them.'),
+  reject: () => t('Lehnt alles ab, was nicht nötig ist. Unbekannte Banner bleiben stehen.', 'Rejects everything that is not necessary. Unknown banners stay.'),
+  accept: () => t('Stimmt allem zu, auch dem Tracking. Unbekannte Banner bleiben stehen.', 'Agrees to everything, including tracking. Unknown banners stay.'),
+};
+const cookieChoices = () => [['off', t('Anzeigen', 'Show')], ['reject', t('Ablehnen', 'Reject')], ['accept', t('Akzeptieren', 'Accept')]];
+
 const TABS = {
   page: [t => t('Seite', 'Page'), (d, s) => row(`<label for="url">${t('Adresse', 'Address')}</label>`, '', `<div class="line"><input class="field" id="url" inputmode="url" value="${esc(typed.url ?? s.player_url)}" placeholder="https://" autocomplete="off" spellcheck="false">${btn('open', t('Öffnen', 'Open'), 'main')}</div>`, 'full')
     + row(t('Seite neu laden', 'Reload the page'), '', btn('reload', t('Neu laden', 'Reload'), '', online(d) ? '' : 'disabled'))
-    + row(t('Passwörter speichern', 'Save passwords'), t('Wer die Festplatte ausbaut, kann sie lesen. An öffentlichen Orten besser ausschalten.', 'Whoever removes the disk can read them. Better switched off in public places.'), sw('save_passwords', s.save_passwords, t('Passwörter speichern', 'Save passwords')))],
+    + row(t('Passwörter speichern', 'Save passwords'), t('Wer die Festplatte ausbaut, kann sie lesen. An öffentlichen Orten besser ausschalten.', 'Whoever removes the disk can read them. Better switched off in public places.'), sw('save_passwords', s.save_passwords, t('Passwörter speichern', 'Save passwords')))
+    + row(t('Cookie-Banner', 'Cookie banners'), COOKIES[s.cookie_banner](), seg('cookie_banner', s.cookie_banner, t('Cookie-Banner', 'Cookie banners'), cookieChoices()), 'stack')],
   display: [t => t('Bildschirm', 'Display'), (d, s) => {
     const modes = d.state?.display_modes ?? [], all = s.resolution === 'auto' || modes.includes(s.resolution) ? modes : [s.resolution, ...modes];
     const now = s.resolution === 'auto' && d.state?.display_resolution ? ` (${mode(`${d.state.display_resolution}@${d.state.refresh_hz}`)})` : '';
@@ -134,11 +142,12 @@ const TABS = {
     + row(t('Ausgabe', 'Output'), t('Automatisch nimmt den Bildschirm, wenn er Ton unterstützt.', 'Automatic uses the display if it supports sound.'), seg('audio_output', s.audio_output, t('Ausgabe', 'Output'), [['auto', t('Automatisch', 'Automatic')], ['hdmi', t('Bildschirm', 'Display')], ['analog', t('Klinke', 'Headphone jack')]]), 'stack')
     + row(t('Lautstärketasten am Gerät', 'Volume keys on the device'), t('Besucher können die Tasten einer angeschlossenen Tastatur benutzen.', 'Visitors can use the keys of an attached keyboard.'), sw('local_volume_keys', s.local_volume_keys, t('Lautstärketasten am Gerät', 'Volume keys on the device')))],
   keyboard: [t => t('Tastatur', 'Keyboard'), (d, s) => row(t('Bildschirmtastatur', 'On-screen keyboard'), { auto: t('Erscheint nur mit Touchscreen.', 'Appears only with a touchscreen.'), on: t('Erscheint bei jedem Textfeld.', 'Appears for every text field.'), off: t('Erscheint nie.', 'Never appears.') }[s.osk], seg('osk', s.osk, t('Bildschirmtastatur', 'On-screen keyboard'), [['auto', t('Automatisch', 'Automatic')], ['on', t('Ein', 'On')], ['off', t('Aus', 'Off')]]), 'stack')
-    + row(t('Belegung', 'Layout'), '', seg('osk_layout', s.osk_layout, t('Belegung', 'Layout'), [['de', t('Deutsch', 'German')], ['en', t('Englisch', 'English')]]), 'stack')],
+    + row(t('Belegung', 'Layout'), '', seg('osk_layout', s.osk_layout, t('Belegung', 'Layout'), [['en', t('Englisch', 'English')], ['de', t('Deutsch', 'German')]]), 'stack')],
   device: [t => t('Gerät', 'Device'), d => {
     const off = online(d) ? '' : 'disabled', update = d.state?.last_update && new Date(d.state.last_update);
     return row(`<label for="name">Name</label>`, '', `<div class="line"><input class="field" id="name" maxlength="60" value="${esc(typed.name ?? d.name)}" autocomplete="off">${btn('rename', t('Speichern', 'Save'))}</div>`, 'full')
       + [[t('Geräte-ID', 'Device ID'), d.id], [t('IP-Adresse', 'IP address'), d.state?.ip ?? t('unbekannt', 'unknown')], ['FLK', d.state?.app_version ?? t('unbekannt', 'unknown')], ['Chromium', (d.state?.browser_version ?? t('unbekannt', 'unknown')).replace('Chromium ', '')]].map(([a, b]) => row(a, '', `<span class="mono">${esc(b)}</span>`)).join('')
+      + row(t('Sprache am Gerät', 'Language on the device'), '', seg('language', settings(d).language, t('Sprache am Gerät', 'Language on the device'), [['en', 'English'], ['de', 'Deutsch']]))
       + row('Updates', update && !isNaN(update) ? t('Zuletzt ', 'Last ') + moment(+update) : t('Sonst jede Nacht um 3 Uhr', 'Otherwise every night at 3'), btn('update', t('Jetzt installieren', 'Install now'), '', off))
       + row(t('PIN für die Einstellungen am Gerät', 'PIN for the settings on the device'), d.state?.settings_pin_set ? t('Eine vergessene PIN einfach neu festlegen.', 'If the PIN is forgotten, set a new one.') : t('Noch keine festgelegt.', 'None has been set yet.'), btn('pin', t('PIN festlegen', 'Set PIN'), '', off))
       + row(t('Protokoll', 'Log'), t('Für die Fehlersuche', 'For finding problems'), btn('log', t('Anzeigen', 'Show'), '', off))
@@ -182,7 +191,7 @@ const VIEWS = {
   },
   account: () => top_('account') + `<main id="main" class="slim"><h1>${t('Konto', 'Account')}</h1><p class="toast" role="status">${esc(note)}</p>
     ${row(t('Darstellung', 'Appearance'), '', `<div class="seg" role="radiogroup" aria-label="${t('Darstellung', 'Appearance')}">${radio('data-theme', remembered('theme') === 'light' ? 'light' : 'dark', [['dark', t('Dunkel', 'Dark')], ['light', t('Hell', 'Light')]])}</div>`)}
-    ${row(t('Sprache', 'Language'), '', `<div class="seg" role="radiogroup" aria-label="${t('Sprache', 'Language')}">${radio('data-lang', de ? 'de' : 'en', [['de', 'Deutsch'], ['en', 'English']])}</div>`)}
+    ${row(t('Sprache', 'Language'), '', `<div class="seg" role="radiogroup" aria-label="${t('Sprache', 'Language')}">${radio('data-lang', de ? 'de' : 'en', [['en', 'English'], ['de', 'Deutsch']])}</div>`)}
     ${row(t('Passwort', 'Password'), t('Danach müssen sich alle anderen Browser neu anmelden.', 'All other browsers have to sign in again afterwards.'), btn('password', t('Passwort ändern', 'Change password')))}
     ${row(t('Sicherung', 'Backup'), t('Geräte, Namen und Zugänge in einer Datei', 'Devices, names and credentials in one file'), btn('backup', t('Sicherung laden', 'Download backup')))}
     ${row('Version', '', `<span class="mono">${esc(version)}</span>`)}${row(t('Lizenz', 'License'), '', 'AGPL-3.0')}<p class="gap">${btn('logout', t('Abmelden', 'Sign out'))}</p></main>`,
@@ -260,6 +269,7 @@ const BULK = {
   player_url: [() => t('Adresse der Seite', 'Address of the page'), () => `<label for="v">${t('Adresse', 'Address')}</label><input class="field" id="v" type="url" placeholder="https://" autocomplete="off">`, d => ({ player_url: address($('#v', d).value) })],
   schedule: [() => t('Nachts dunkel', 'Dark at night'), () => `<label for="v">${t('Zeitspanne, jeden Tag', 'Time span, every day')}</label><div class="pair"><input class="field" id="v" type="time" value="22:00" aria-label="${t('Dunkel ab', 'Dark from')}"> ${t('bis', 'to')} <input class="field" id="w" type="time" value="06:00" aria-label="${t('Dunkel bis', 'Dark until')}"></div>`, d => ({ display_power: 'schedule', schedule: { dark_start: $('#v', d).value, dark_end: $('#w', d).value, days: [] } })],
   volume: [() => t('Lautstärke', 'Volume'), () => `<label for="v">${t('Lautstärke von 0 bis 100, schaltet den Ton ein', 'Volume from 0 to 100, switches the sound on')}</label><input class="field" id="v" type="number" min="0" max="100" value="40">`, d => ({ volume: Math.min(100, Math.max(0, Math.round(+$('#v', d).value || 0))), muted: false })],
+  cookie_banner: [() => t('Cookie-Banner', 'Cookie banners'), () => `<label for="v">${t('Cookie-Banner', 'Cookie banners')}</label><select class="field" id="v">${cookieChoices().map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`, d => ({ cookie_banner: $('#v', d).value })],
   rotation: [() => t('Drehung', 'Rotation'), () => `<label for="v">${t('Drehung', 'Rotation')}</label><select class="field" id="v">${[0, 90, 180, 270].map(r => `<option value="${r}">${r}°</option>`).join('')}</select>`, d => ({ rotation: +$('#v', d).value })],
 };
 function bulkDialog() {

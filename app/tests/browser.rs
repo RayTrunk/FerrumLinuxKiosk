@@ -1,5 +1,5 @@
 //! Runs the session against a real, headless Chromium. Needs `FLK_TEST_BROWSER`, see tests/browser.sh.
-use flk::config::OskLayout;
+use flk::config::{CookieBanner, OskLayout};
 use flk::net::Link;
 use flk::osk::{Command as Board, Field, Key, Kind};
 use flk::page::State;
@@ -80,6 +80,9 @@ fn links() -> Vec<Link> {
 
 impl Kiosk {
     fn start(name: &str, url: Option<String>) -> Self {
+        Self::with(name, url, CookieBanner::Off)
+    }
+    fn with(name: &str, url: Option<String>, cookies: CookieBanner) -> Self {
         let board = Arc::new(Mutex::new(None));
         let shown = board.clone();
         let (agent, mut questions) = mpsc::channel::<(Request, oneshot::Sender<Value>)>(8);
@@ -89,9 +92,11 @@ impl Kiosk {
                 serde_json::json!({"ok": true, "state": {"settings_pin_set": true, "app_version": "1"}, "settings": {
                     "player_url": "https://p.example/", "volume": 40, "muted": true, "resolution": "auto", "rotation": 0,
                     "display_power": "on", "schedule": {"dark_start": "22:00", "dark_end": "06:00", "days": []},
-                    "display_off_method": "auto", "audio_output": "auto", "osk": "auto", "osk_layout": "de", "save_passwords": true}})
+                    "display_off_method": "auto", "audio_output": "auto", "osk": "auto", "osk_layout": "de",
+                    "cookie_banner": "off", "language": "en", "save_passwords": true}})
             };
             let mut server = Value::Null;
+            let mut changed = serde_json::Map::new();
             while let Some((request, reply)) = questions.recv().await {
                 let _ = reply.send(match request {
                     Request::Open => serde_json::json!({"ok": false, "why": "pin"}),
@@ -107,8 +112,12 @@ impl Kiosk {
                         server = Value::Null;
                         serde_json::json!({"ok": true})
                     }
-                    _ => {
+                    other => {
+                        if let Request::Config { fields, .. } = other {
+                            changed.extend(fields);
+                        }
                         let mut answer = open();
+                        answer["settings"].as_object_mut().unwrap().extend(changed.clone());
                         answer["state"]["server"] = server.clone();
                         answer
                     }
@@ -121,6 +130,7 @@ impl Kiosk {
             state: watch::channel(State::Connecting).0,
             device_id: "FLK-A1B2C3".into(),
             lang: Lang::En,
+            cookies,
             hide_av1: true,
             profile: profile.clone(),
             browser: std::env::var("FLK_TEST_BROWSER").expect("FLK_TEST_BROWSER is the path of Chromium"),
@@ -555,6 +565,26 @@ async fn the_settings_screen_covers_the_page_until_it_is_closed() {
 }
 
 #[tokio::test]
+async fn the_settings_screen_changes_language_and_cookie_banners() {
+    let k = Kiosk::start("choices", None);
+    k.shows("No page configured").await;
+    k.control.send(Control::OpenSettings).await.unwrap();
+    k.shows("Enter the PIN").await;
+    k.type_keys("1234").await;
+    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.shows("Banners stay until somebody answers them.").await;
+    k.eval("document.querySelector('[data-seg=cookie_banner][data-v=reject]').click()")
+        .await;
+    k.shows("Rejects everything that is not necessary.").await;
+    k.eval("document.querySelector('[data-sect=device]').click()").await;
+    k.shows("Device ID").await;
+    k.eval("document.querySelector('[data-seg=language][data-v=de]').click()").await;
+    k.shows("Geräte-ID").await;
+    k.shows("Tastatur").await;
+    k.quit().await;
+}
+
+#[tokio::test]
 async fn the_settings_screen_connects_to_a_server() {
     let k = Kiosk::start("connect", None);
     k.shows("No page configured").await;
@@ -582,5 +612,80 @@ async fn the_settings_screen_connects_to_a_server() {
     click("document.querySelector('[data-do=unlink]').click()").await;
     click("document.querySelector('.box [data-x=\"1\"]').click()").await;
     k.shows("Connect to a server").await;
+    k.quit().await;
+}
+
+/// A banner that no rule knows, with the words that such banners use.
+const UNKNOWN: &str = "<div style='position:fixed;bottom:0;left:0;right:0;height:200px;background:#eee' id=box><p>We use cookies to improve this website.</p>\
+    <button onclick=\"answer('yes')\">Accept all</button> <button onclick=\"answer('no')\">Reject all</button></div>";
+/// Looks like Cookiebot, whose rule checks and calls functions of the page itself.
+const COOKIEBOT: &str = "<div id=CybotCookiebotDialog style='position:fixed;top:0;width:500px;height:300px;background:#eee'>\
+    <div id=CybotCookiebotDialogBodyUnderlay></div><p>This website uses cookies. We use cookies to improve it.</p>\
+    <button id=CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll onclick=\"answer('yes')\">Allow all</button>\
+    <button id=CybotCookiebotDialogBodyButtonDecline onclick=\"answer('no')\">Deny</button></div>\
+    <script>var Cookiebot = {hasResponse: false, dialog: {visible: true, submitDecline(){ answer('no') }}, \
+    submitCustomConsent(){ answer('no') }, hide(){}, withdraw(){}, show(){}}</script>";
+
+fn with_banner(banner: &str) -> String {
+    let script =
+        "function answer(a) { document.title += a; const b = document.querySelector('#box, #CybotCookiebotDialog'); if (b) b.remove(); \
+        if (window.Cookiebot) Cookiebot.hasResponse = true }";
+    format!("<title>:</title><body><h1>Shop</h1><script>{script}</script>{banner}</body>")
+}
+
+#[tokio::test]
+async fn cookie_banners_are_answered_as_configured() {
+    let server = Server::new().await;
+    for (name, banner) in [("unknown", UNKNOWN), ("cookiebot", COOKIEBOT)] {
+        for (wanted, title) in [(CookieBanner::Reject, ":no"), (CookieBanner::Accept, ":yes")] {
+            let url = server.set("/", 200, &with_banner(banner));
+            let k = Kiosk::with(&format!("cookies-{name}-{}", wanted.name()), Some(url), wanted);
+            k.until(&format!("document.title === '{title}'")).await;
+            assert_eq!(k.eval("typeof flkCookies + typeof flkConsent").await, "undefinedundefined");
+            k.quit().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn other_questions_and_switched_off_banners_stay() {
+    let server = Server::new().await;
+    let other = UNKNOWN.replace(
+        "We use cookies to improve this website.",
+        "Three colleagues want to join your team.",
+    );
+    let url = server.set("/", 200, &with_banner(&other));
+    let k = Kiosk::with("cookies-other", Some(url), CookieBanner::Accept);
+    let off = Kiosk::start("cookies-off", Some(server.set("/off", 200, &with_banner(UNKNOWN))));
+    k.shows("Three colleagues").await;
+    off.shows("We use cookies").await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    for kiosk in [k, off] {
+        assert_eq!(kiosk.eval("document.title").await, ":");
+        kiosk.quit().await;
+    }
+}
+
+#[tokio::test]
+async fn a_banner_that_always_returns_does_not_reload_forever() {
+    let server = Server::new().await;
+    let page = with_banner(UNKNOWN).replace(
+        "document.title += a;",
+        "sessionStorage.n = +(sessionStorage.n ?? 0) + 1; location.reload();",
+    );
+    let k = Kiosk::with("cookies-loop", Some(server.set("/", 200, &page)), CookieBanner::Reject);
+    k.until("sessionStorage.n === '3'").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(k.eval("sessionStorage.n").await, "3");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_language_changes_at_once() {
+    let k = Kiosk::start("language", None);
+    k.shows("No page configured").await;
+    k.control.send(Control::Language(Lang::De)).await.unwrap();
+    k.until("document.documentElement.lang === 'de' && document.body.innerText.includes('eingerichtet')")
+        .await;
     k.quit().await;
 }

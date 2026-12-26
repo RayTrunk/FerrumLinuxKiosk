@@ -7,19 +7,10 @@ const HTML: &str = include_str!("panel.html");
 
 /// The document. It talks to the session through the binding `flkAgent`.
 pub fn document(lang: Lang, device_id: &str, links: &[Link]) -> String {
-    let german = matches!(lang, Lang::De);
-    let lang = if german { "de" } else { "en" };
+    let lang = lang.name();
     let links: Vec<_> = links
         .iter()
-        .map(|link| {
-            let name = match (link.wireless, german) {
-                (false, _) => "LAN",
-                (true, true) => "WLAN",
-                (true, false) => "Wi-Fi",
-            };
-            let missing = if german { "nicht verbunden" } else { "not connected" };
-            json!([name, link.address.as_deref().unwrap_or(missing)])
-        })
+        .map(|link| json!({"wireless": link.wireless, "address": link.address}))
         .collect();
     // "</script>" in a value would end the script.
     let device = json!({"id": device_id, "lang": lang, "links": links})

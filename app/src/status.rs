@@ -1,4 +1,5 @@
 //! The status screen: device ID, addresses and what is going on.
+pub use crate::config::Language as Lang;
 use crate::net::Link;
 use crate::page::State;
 
@@ -10,22 +11,6 @@ fn escape(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Lang {
-    De,
-    En,
-}
-
-impl Lang {
-    pub fn from_locale(locale: &str) -> Self {
-        if locale.starts_with("de") {
-            Lang::De
-        } else {
-            Lang::En
-        }
-    }
 }
 
 pub struct View<'a> {
@@ -106,7 +91,7 @@ pub fn body(v: &View) -> String {
 
 /// The whole document.
 pub fn document(v: &View) -> String {
-    let lang = if v.lang == Lang::De { "de" } else { "en" };
+    let lang = v.lang.name();
     format!(
         "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>FLK</title><style>{STYLE}</style></head><body><main>{}</main></body></html>",
         body(v)
@@ -126,13 +111,6 @@ mod tests {
             url: Some("https://u:p@signs.example.com:8443/view?token=secret"),
             retry_in: Some(30),
         }
-    }
-
-    #[test]
-    fn language_follows_the_locale() {
-        assert_eq!(Lang::from_locale("de_DE.UTF-8"), Lang::De);
-        assert_eq!(Lang::from_locale("en_US.UTF-8"), Lang::En);
-        assert_eq!(Lang::from_locale(""), Lang::En);
     }
 
     #[test]
