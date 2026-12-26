@@ -95,12 +95,15 @@ The API speaks unencrypted HTTP on port 8080. Put a reverse proxy with TLS in fr
 
 `GET /api/v1/tenants/<tenant>/devices/<device_id>/acks/<id>` returns the result of a command (for example `logs`). The `id` is part of the response to the command. The API keeps the last 50 results per device in memory.
 
+The command `screenshot` asks the device for a picture of its screen, at most 960 pixels wide. When its result has arrived, `GET /api/v1/tenants/<tenant>/devices/<device_id>/screenshot` returns the JPEG. Only the latest one per device is kept, and only in memory. It shows everything that is on the screen, also what a visitor is typing.
+
 ### 4. Tests
 ```bash
 sudo apt install -y python3-pytest python3-paho-mqtt python3-fastapi python3-httpx shellcheck
 python3 -m pytest tests
 (cd app && cargo test --lib --test agent)
 ./tests/browser.sh     # with real Chromium, needs Docker
+FLK_TEST_SERVER=<directory> cargo test --test agent server     # in app/, with a running tests/server.sh <directory>
 ```
 
 ### 5. Try it in QEMU on Windows
@@ -140,6 +143,7 @@ sudo flk ctl set volume=30 muted=false rotation=90
 sudo flk ctl set display_power=schedule 'schedule={"dark_start": "22:00", "dark_end": "06:00", "days": [0, 1, 2, 3, 4]}'
 sudo flk ctl display_off
 sudo flk ctl identify 30    # shows device ID and IP address over the page
+sudo flk ctl screenshot /tmp/screen.jpg
 ```
 
 `flk ctl set` changes the same settings as the `config` topic, all other words are commands as in the `cmd` topic.
@@ -148,14 +152,15 @@ sudo flk ctl identify 30    # shows device ID and IP address over the page
 
 - `flk/<tenant>/<device_id>/state` *(retained, LWT)*: status, IP, MAC, temperature, CPU/RAM, read-only state, display and its modes, sound, page and browser, last update
 - `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `osk` (`auto`/`on`/`off`), `osk_layout` (`de`/`en`), `save_passwords`, `av1`, `engine`, and `mode` for Cog
-- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `update_now`, `logs`, `ping`, `reboot`
+- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `screenshot`, `update_now`, `logs`, `ping`, `reboot`
 - `flk/<tenant>/<device_id>/cmd/ack`: acknowledgement and result
 
 Notes:
 - Invalid fields in `config` are not applied. The acknowledgement names them in `rejected`, and `ok` is false.
-- The included server does not offer the new settings and commands yet. Other MQTT clients can already use them.
+- Devices with older software ignore settings they do not know and report unknown commands as failed.
+- A `config` replaces the stored one. A device that is offline only gets the last message, so send all settings that should differ from the device's own.
 - Commands are not settings: `set_volume`, `mute` and `unmute` apply until that setting changes or the device restarts.
-- The broker sends the last `config` again on every connection. This does not undo a change made on the device.
+- The broker sends the last `config` again on every connection. This does not undo a change made on the device. A new message always counts.
 - While the display is off, sound is off as well.
 - `display_on` and `display_off` apply until the schedule switches, `display_power` or `schedule` changes, or the device restarts.
 - `days` (0 = Monday) is the day on which the dark window starts. Friday 22:00 to 06:00 therefore ends early on Saturday.

@@ -219,9 +219,30 @@ async fn the_browser_answers_through_the_agent() {
             panic!()
         };
         let error = Some("no page is configured".into());
-        send(&mut session.writer, &ToAgent::Done { id, error }).await.unwrap();
+        send(&mut session.writer, &ToAgent::Done { id, error, image: None }).await.unwrap();
     });
     assert_eq!((&answer["ok"], &answer["detail"]), (&json!(false), &json!("no page is configured")));
+}
+
+#[tokio::test]
+async fn a_screenshot_travels_with_the_answer() {
+    let d = Device::new("picture", CONF).await;
+    let mut session = d.session().await;
+    session.settings().await;
+    let image = "x".repeat(700_000);
+    let (answer, _) = tokio::join!(d.command(json!({"id": "1", "action": "screenshot"})), async {
+        let ToSession::Do {
+            id,
+            task: Task::Screenshot,
+        } = session.next().await
+        else {
+            panic!()
+        };
+        let image = Some(image.clone());
+        send(&mut session.writer, &ToAgent::Done { id, error: None, image }).await.unwrap();
+    });
+    assert_eq!((&answer["ok"], &answer["detail"]), (&json!(true), &json!("screenshot taken")));
+    assert_eq!(answer["image"], image);
 }
 
 #[tokio::test]
@@ -400,6 +421,29 @@ async fn the_server_controls_the_device() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let ack = api(&key, "GET", &format!("/FLK-123456/acks/{id}"), json!({})).await;
     assert_eq!(ack["detail"], "pong");
+
+    // Sending the same value again is an order, even if the device has a different one by now.
+    api(
+        &key,
+        "PUT",
+        "/FLK-123456/config",
+        json!({"volume": 33, "rotation": 90, "osk": "on"}),
+    )
+    .await;
+    reaches("volume", json!(33)).await;
+    d.set(json!({"volume": 66})).await;
+    reaches("volume", json!(66)).await;
+    api(
+        &key,
+        "PUT",
+        "/FLK-123456/config",
+        json!({"volume": 33, "rotation": 90, "osk": "on"}),
+    )
+    .await;
+    reaches("volume", json!(33)).await;
+    let pin = api(&key, "POST", "/FLK-123456/cmd", json!({"action": "set_pin", "pin": "0815"})).await;
+    assert_eq!(pin["ok"], true);
+    reaches("settings_pin_set", json!(true)).await;
 
     // A change on the device survives the stored message that comes with the next connection.
     d.set(json!({"rotation": 180})).await;

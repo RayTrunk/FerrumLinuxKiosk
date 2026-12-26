@@ -5,14 +5,18 @@
   .\tests\box.ps1 server                      # Start the server, Ctrl+C stops it
   .\tests\box.ps1 connect                     # Connect the running VM to the server, once
   .\tests\box.ps1 status
-  .\tests\box.ps1 display_off                 # also: display_on reload reboot logs update_now ping
-  .\tests\box.ps1 config @{ rotation = 90 }   # also: player_url mode resolution display_power schedule
+  .\tests\box.ps1 display_off                 # also: display_on mute unmute reload restart_browser reboot logs update_now ping
+  .\tests\box.ps1 set_volume 30               # also: volume_up 10, volume_down 10, identify 30, set_pin '0815'
+  .\tests\box.ps1 screenshot picture.jpg
+  .\tests\box.ps1 config @{ rotation = 90 }   # also: player_url resolution display_power schedule volume muted osk ...
 #>
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('server', 'connect', 'status', 'config', 'reload', 'reboot', 'display_on', 'display_off', 'logs', 'update_now', 'ping')]
+    [ValidateSet('server', 'connect', 'status', 'config', 'reload', 'restart_browser', 'reboot', 'display_on', 'display_off', 'set_volume', 'volume_up',
+        'volume_down', 'mute', 'unmute', 'identify', 'screenshot', 'set_pin', 'logs', 'update_now', 'ping')]
     [string]$Action,
-    [hashtable]$Settings,
+    # Settings for config, otherwise the value of the command or the file for the screenshot
+    $Value,
     [string]$Device = 'FLK-123456',
     [string]$VmDir = 'E:\Claude\FLK-VM',
     [string]$Distro = 'Debian'
@@ -48,16 +52,27 @@ if ($Action -eq 'status') {
     return $state
 }
 if ($Action -eq 'config') {
-    if (-not $Settings) { throw 'Settings are missing, for example: .\tests\box.ps1 config @{ rotation = 90 }' }
-    return (Invoke-RestMethod "$api/$Device/config" -Method Put -Body ($Settings | ConvertTo-Json -Depth 4) @request).config
+    if ($Value -isnot [hashtable]) { throw 'Settings are missing, for example: .\tests\box.ps1 config @{ rotation = 90 }' }
+    return (Invoke-RestMethod "$api/$Device/config" -Method Put -Body ($Value | ConvertTo-Json -Depth 4) @request).config
 }
 
-$id = (Invoke-RestMethod "$api/$Device/cmd" -Method Post -Body (@{ action = $Action } | ConvertTo-Json) @request).id
+$body = @{ action = $Action }
+switch ($Action) {
+    'set_volume' { $body.value = [int]$Value }
+    { $_ -in 'volume_up', 'volume_down' -and $Value } { $body.step = [int]$Value }
+    'identify' { if ($Value) { $body.seconds = [int]$Value } }
+    # Without quotes PowerShell reads 0815 as the number 815.
+    'set_pin' { if ($Value -isnot [string]) { throw "Put the PIN in quotes: .\tests\box.ps1 set_pin '0815'" }; $body.pin = $Value }
+}
+$id = (Invoke-RestMethod "$api/$Device/cmd" -Method Post -Body ($body | ConvertTo-Json) @request).id
 foreach ($try in 1..40) {
     Start-Sleep -Milliseconds 500
     $ack = Invoke-RestMethod "$api/$Device/acks/$id" -SkipHttpErrorCheck -StatusCodeVariable code @request
     if ($code -eq 200) {
         if (-not $ack.ok) { throw "${Action}: $($ack.detail)" }
+        if ($Action -eq 'screenshot') {
+            Invoke-WebRequest "$api/$Device/screenshot" @request -OutFile ($Value ?? 'screenshot.jpg')
+        }
         return $ack.detail
     }
 }

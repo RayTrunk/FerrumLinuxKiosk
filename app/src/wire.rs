@@ -8,7 +8,8 @@ use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const SOCKET: &str = "/run/flk/agent.sock";
-const LIMIT: u64 = 256 * 1024;
+/// A screenshot has up to 512 KB and is encoded as text.
+const LIMIT: u64 = 1024 * 1024;
 
 /// The first message of every client.
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,6 +45,7 @@ pub enum Task {
     Reload,
     RestartBrowser,
     Identify(u64),
+    Screenshot,
 }
 
 /// What the settings screen asks for. Everything but the first three needs the PIN.
@@ -76,6 +78,9 @@ pub enum ToAgent {
     Done {
         id: u64,
         error: Option<String>,
+        /// JPEG in Base64.
+        #[serde(default)]
+        image: Option<String>,
     },
     /// Somebody pressed a volume key.
     Key(String),

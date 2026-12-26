@@ -1,6 +1,7 @@
 //! `flk ctl`: the same settings and commands as over the network, for root on the device.
 use crate::wire::{receive, send, Hello, SOCKET};
 use anyhow::{bail, Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
 use serde_json::{json, Map, Value};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
@@ -8,7 +9,7 @@ use tokio::net::UnixStream;
 pub const USAGE: &str = "Usage: flk ctl status
        flk ctl set <setting>=<value> ...      for example: volume=30 muted=false rotation=90
        flk ctl <command> [value]              for example: set_volume 30, volume_up 10, mute, unmute,
-         display_on, display_off, reload, restart_browser, identify 30, set_pin 0815, update_now, logs, ping, reboot";
+         display_on, display_off, reload, restart_browser, identify 30, set_pin 0815, update_now, screenshot picture.jpg, logs, ping, reboot";
 
 fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or(json!(text))
@@ -27,6 +28,7 @@ pub fn request(args: &[String]) -> Result<Hello> {
             Hello::Config(fields)
         }
         [action] if !matches!(action, "" | "set" | "help" | "--help" | "-h") => Hello::Command(json!({"action": action})),
+        ["screenshot", _] => Hello::Command(json!({"action": "screenshot"})),
         [action, text] => {
             let key = match action {
                 "set_volume" => "value",
@@ -51,6 +53,9 @@ pub async fn run(args: &[String]) -> Result<bool> {
     let (reader, mut writer) = stream.into_split();
     send(&mut writer, &request).await?;
     let answer: Value = receive(&mut BufReader::new(reader)).await?.context("no answer from flk-agent")?;
+    if let (Some(image), Some(file)) = (answer["image"].as_str(), args.get(1)) {
+        std::fs::write(file, BASE64_STANDARD.decode(image)?).with_context(|| format!("writing {file}"))?;
+    }
     match (&request, answer["detail"].as_str()) {
         (Hello::Command(_), Some(detail)) => println!("{detail}"),
         _ => println!("{}", serde_json::to_string_pretty(&answer)?),
@@ -74,6 +79,7 @@ mod tests {
             parse("set_pin 0815").unwrap(),
             json!({"command": {"action": "set_pin", "pin": "0815"}})
         );
+        assert_eq!(parse("screenshot a.jpg").unwrap(), json!({"command": {"action": "screenshot"}}));
         assert_eq!(parse("mute").unwrap(), json!({"command": {"action": "mute"}}));
         assert_eq!(
             parse("set_volume 30").unwrap(),

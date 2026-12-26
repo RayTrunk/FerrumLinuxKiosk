@@ -5,6 +5,7 @@ use crate::session::Control;
 use crate::settings::Settings;
 use crate::wire::{receive, send, Hello, Request, Status, Task, ToAgent, ToSession};
 use anyhow::Result;
+use base64::prelude::{Engine, BASE64_STANDARD};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -113,11 +114,22 @@ impl Link {
     }
 
     fn start(&self, id: u64, task: Task, done: mpsc::UnboundedSender<ToAgent>) {
+        if task == Task::Screenshot {
+            tokio::task::spawn_blocking(move || {
+                let (error, image) = match crate::screen::capture() {
+                    Ok(picture) => (None, Some(BASE64_STANDARD.encode(picture))),
+                    Err(why) => (Some(format!("{why:#}")), None),
+                };
+                let _ = done.send(ToAgent::Done { id, error, image });
+            });
+            return;
+        }
         let (reply, answer) = oneshot::channel();
         let (request, answer) = match task {
             Task::Reload => (Control::Reload(reply), Some(answer)),
             Task::RestartBrowser => (Control::RestartBrowser, None),
             Task::Identify(seconds) => (Control::Identify(seconds), None),
+            Task::Screenshot => return,
         };
         let accepted = self.control.try_send(request).is_ok();
         tokio::spawn(async move {
@@ -133,6 +145,7 @@ impl Link {
             let _ = done.send(ToAgent::Done {
                 id,
                 error: error.map(Into::into),
+                image: None,
             });
         });
     }

@@ -68,6 +68,8 @@ pub enum Event {
     Message {
         topic: String,
         payload: Vec<u8>,
+        /// The broker had stored it before this connection.
+        resent: bool,
     },
     Online(bool),
     Local(Hello, oneshot::Sender<Value>),
@@ -93,7 +95,7 @@ struct Agent {
     display_on: Option<bool>,
     session: Option<(u64, mpsc::UnboundedSender<ToSession>)>,
     status: watch::Sender<Option<Status>>,
-    waiting: HashMap<u64, oneshot::Sender<Option<String>>>,
+    waiting: HashMap<u64, oneshot::Sender<Result<Option<String>, String>>>,
     last_task: u64,
     pin: PinLock,
     /// Until when the settings screen may change something.
@@ -270,9 +272,10 @@ impl Agent {
 
     fn handle(&mut self, event: Event) {
         match event {
-            Event::Message { topic, payload } => {
+            Event::Message { topic, payload, resent } => {
+                let source = if resent { Source::Resent } else { Source::Server };
                 let answer = match serde_json::from_slice::<Value>(&payload) {
-                    Ok(Value::Object(message)) if topic == "config" => self.configure(&message, Source::Server),
+                    Ok(Value::Object(message)) if topic == "config" => self.configure(&message, source),
                     Ok(message @ Value::Object(_)) => self.command(&message),
                     _ => now(json!({"ok": false, "detail": "the message is not a JSON object"})),
                 };
@@ -312,9 +315,9 @@ impl Agent {
                     self.status.send_replace(Some(*status));
                     self.report();
                 }
-                ToAgent::Done { id, error } => {
+                ToAgent::Done { id, error, image } => {
                     if let Some(waiting) = self.waiting.remove(&id) {
-                        let _ = waiting.send(error);
+                        let _ = waiting.send(error.map_or(Ok(image), Err));
                     }
                 }
                 ToAgent::Key(key) => self.volume_key(&key),
@@ -505,6 +508,7 @@ impl Agent {
             Err(why) => return now(answer(false, why)),
         };
         let tool = self.options.systemctl.clone();
+        let is_picture = command == Command::Screenshot;
         let result: Pin<Box<dyn Future<Output = Result<String, String>> + Send>> = match command {
             Command::Volume(volume) => {
                 self.core.set_volume(volume);
@@ -524,6 +528,7 @@ impl Agent {
             }
             Command::Reload if self.session.is_some() => self.ask(Task::Reload, "page reloaded"),
             Command::RestartBrowser if self.session.is_some() => self.ask(Task::RestartBrowser, "browser restarted"),
+            Command::Screenshot => self.ask(Task::Screenshot, ""),
             Command::Identify(seconds) => self.ask(Task::Identify(seconds), "shown"),
             Command::Reload | Command::RestartBrowser => Box::pin(async {
                 systemctl(tool, &["restart", "flk-kiosk.service"]).await?;
@@ -554,6 +559,9 @@ impl Agent {
                 Ok(detail) => (true, detail),
                 Err(why) => (false, why),
             };
+            if is_picture && ok {
+                return json!({"id": id, "action": action, "ok": true, "detail": "screenshot taken", "image": detail});
+            }
             json!({"id": id, "action": action, "ok": ok, "detail": detail})
         })
     }
@@ -574,8 +582,8 @@ impl Agent {
         let _ = session.send(ToSession::Do { id: self.last_task, task });
         Box::pin(async move {
             match tokio::time::timeout(PATIENCE, answer).await {
-                Ok(Ok(None)) => Ok(success.into()),
-                Ok(Ok(Some(why))) => Err(why),
+                Ok(Ok(Ok(image))) => Ok(image.unwrap_or(success.into())),
+                Ok(Ok(Err(why))) => Err(why),
                 Ok(Err(_)) => Err("the browser session has ended".into()),
                 Err(_) => Err("no answer from the browser session".into()),
             }

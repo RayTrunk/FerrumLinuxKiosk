@@ -20,6 +20,7 @@ pub enum Command {
     Ping,
     Reboot,
     SetPin(String),
+    Screenshot,
 }
 
 impl Command {
@@ -51,6 +52,7 @@ impl Command {
             "logs" => Self::Logs,
             "ping" => Self::Ping,
             "reboot" => Self::Reboot,
+            "screenshot" => Self::Screenshot,
             "set_pin" => {
                 let pin = message["pin"].as_str().filter(|p| crate::pin::is_valid(p));
                 Self::SetPin(pin.ok_or("pin must have 4 to 8 digits")?.into())
@@ -73,7 +75,10 @@ pub struct Overrides {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Source {
-    /// The broker resends the last message on every connection.
+    /// The broker resends the last message on every connection. Only what is new in it counts,
+    /// otherwise it would undo changes made on the device.
+    Resent,
+    /// Somebody has just sent it.
     Server,
     Local,
 }
@@ -109,6 +114,11 @@ impl Core {
 
     pub fn apply(&mut self, message: &Map<String, Value>, source: Source) -> Outcome {
         let mut outcome = Outcome::default();
+        let known = if source == Source::Local {
+            None
+        } else {
+            Some(std::mem::take(&mut self.server))
+        };
         for (name, value) in message {
             let entries = match check(name, value) {
                 Ok(Some(entries)) => entries,
@@ -121,8 +131,11 @@ impl Core {
                     continue;
                 }
             };
-            if source == Source::Server && self.server.insert(name.clone(), value.clone()).as_ref() == Some(value) {
-                continue;
+            if let Some(known) = &known {
+                self.server.insert(name.clone(), value.clone());
+                if source == Source::Resent && known.get(name) == Some(value) {
+                    continue;
+                }
             }
             match name.as_str() {
                 "volume" => self.overrides.volume = None,
@@ -222,27 +235,39 @@ mod tests {
     fn a_repeated_message_does_not_undo_a_local_change() {
         let mut c = core("");
         let message = json!({"rotation": 90, "volume": 30});
-        apply(&mut c, Source::Server, message.clone());
+        apply(&mut c, Source::Resent, message.clone());
         apply(&mut c, Source::Local, json!({"rotation": 180}));
-        assert_eq!(apply(&mut c, Source::Server, message).changed.len(), 0);
+        assert_eq!(apply(&mut c, Source::Resent, message).changed.len(), 0);
         assert_eq!(c.config().rotation, 180);
         assert_eq!(
-            apply(&mut c, Source::Server, json!({"rotation": 0, "volume": 30})).changed,
+            apply(&mut c, Source::Resent, json!({"rotation": 0, "volume": 30})).changed,
             ["DISPLAY_ROTATION"]
         );
     }
 
     #[test]
+    fn a_new_message_counts_even_if_it_says_the_same() {
+        let mut c = core("");
+        apply(&mut c, Source::Server, json!({"volume": 30}));
+        apply(&mut c, Source::Local, json!({"volume": 80}));
+        assert_eq!(apply(&mut c, Source::Server, json!({"volume": 30})).changed, ["VOLUME"]);
+        // While the device was away, a different message came in between.
+        apply(&mut c, Source::Server, json!({"rotation": 90}));
+        apply(&mut c, Source::Local, json!({"volume": 80}));
+        assert_eq!(apply(&mut c, Source::Resent, json!({"volume": 30})).changed, ["VOLUME"]);
+    }
+
+    #[test]
     fn a_sound_command_holds_until_the_setting_changes() {
         let mut c = core("VOLUME=40\nMUTED=true");
-        apply(&mut c, Source::Server, json!({"volume": 40, "muted": true}));
+        apply(&mut c, Source::Resent, json!({"volume": 40, "muted": true}));
         assert_eq!(c.change_volume(25), 65);
         assert_eq!(c.change_volume(100), 100);
         assert_eq!(c.change_volume(-5), 95);
         c.mute(false);
-        apply(&mut c, Source::Server, json!({"volume": 40, "muted": true}));
+        apply(&mut c, Source::Resent, json!({"volume": 40, "muted": true}));
         assert_eq!((c.config().volume, c.config().muted), (95, false));
-        apply(&mut c, Source::Server, json!({"volume": 50, "muted": true}));
+        apply(&mut c, Source::Resent, json!({"volume": 50, "muted": true}));
         assert_eq!((c.config().volume, c.config().muted), (50, false));
         apply(&mut c, Source::Local, json!({"muted": true}));
         assert!(c.config().muted, "a local setting counts even if it has the stored value");
@@ -256,7 +281,7 @@ mod tests {
         assert!(!c.display_on(NIGHT));
         assert!(c.display_on(NOON));
         c.switch_display(false, NOON);
-        apply(&mut c, Source::Server, json!({"display_power": "on"}));
+        apply(&mut c, Source::Resent, json!({"display_power": "on"}));
         assert!(c.display_on(NOON));
     }
 

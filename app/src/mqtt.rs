@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 /// Debian's list of certificate authorities, for servers with a public certificate.
 const SYSTEM_CA: &str = "/etc/ssl/certs/ca-certificates.crt";
-const MAX_PACKET: usize = 256 * 1024;
+const MAX_PACKET: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Broker {
@@ -88,8 +88,8 @@ pub fn connect(values: &BTreeMap<String, String>, id: &str, certs: &Path, events
                     if topic == "cmd" && message.retain {
                         continue;
                     }
-                    let payload = message.payload.to_vec();
-                    let _ = events.send(Event::Message { topic, payload }).await;
+                    let (payload, resent) = (message.payload.to_vec(), message.retain);
+                    let _ = events.send(Event::Message { topic, payload, resent }).await;
                 }
                 Ok(_) => {}
                 Err(error) => {

@@ -15,6 +15,7 @@ pub mod page;
 pub mod panel;
 pub mod pin;
 pub mod schedule;
+pub mod screen;
 pub mod session;
 pub mod settings;
 pub mod status;
