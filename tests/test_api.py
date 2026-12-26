@@ -169,3 +169,11 @@ def test_anything_but_a_small_jpeg_is_dropped(http, data):
     url = picture("FLK-BADPIC", data)
     assert http.get(f"{url}/screenshot", headers=KEY).status_code == 404
     assert http.get(f"{url}/acks/7", headers=KEY).json()["ok"] is True
+
+
+def test_a_device_cannot_fill_the_memory(http):
+    huge = {"id": "9", "ok": True, "detail": "x" * 200_000}
+    api.store_message("flk/acme/FLK-FULL/cmd/ack", json.dumps(huge).encode())
+    api.store_message("flk/acme/FLK-FULL/state", json.dumps({"online": True, "junk": "x" * 200_000}).encode())
+    assert http.get("/api/v1/tenants/acme/devices/FLK-FULL/acks/9", headers=KEY).status_code == 404
+    assert "FLK-FULL" not in api.state_store["acme"]

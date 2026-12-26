@@ -23,6 +23,8 @@ MQTT_PASS = os.getenv("MQTT_ADMIN_PASS", "")
 API_KEY = os.getenv("FLK_API_KEY", "")
 MAX_ACKS_PER_DEVICE = 50
 MAX_SCREENSHOT = 1024 * 1024
+# Everything but a screenshot is far smaller. A manipulated device must not fill the memory.
+MAX_MESSAGE = 64 * 1024
 
 # In-memory caches: state_store[tenant][device_id] = {...}, ack_store[(tenant, device_id)][command_id] = {...},
 # screenshot_store[(tenant, device_id)] = (HTTP date, JPEG)
@@ -132,7 +134,10 @@ def store_message(topic: str, raw: bytes) -> None:
         return
     if not isinstance(payload, dict):
         return
-    picture = read_screenshot(payload.pop("image", None))
+    image = payload.pop("image", None)
+    if len(raw) - (len(image) if isinstance(image, str) else 0) > MAX_MESSAGE:
+        return
+    picture = read_screenshot(image)
     with state_lock:
         if kind == "state":
             state_store.setdefault(tenant, {})[device_id] = payload
