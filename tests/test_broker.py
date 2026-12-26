@@ -36,9 +36,9 @@ def until(check, seconds=8):
 
 
 class Server:
-    def __init__(self, folder):
+    def __init__(self, folder, scheme="https"):
         self.web, self.port, self.folder = free_port(), free_port(), folder
-        self.http = httpx.Client(base_url=f"https://127.0.0.1:{self.web}", headers={"X-FLK": "1"}, verify=False)
+        self.http = httpx.Client(base_url=f"{scheme}://127.0.0.1:{self.web}", headers={"X-FLK": "1"}, verify=False)
         self.start()
 
     def start(self):

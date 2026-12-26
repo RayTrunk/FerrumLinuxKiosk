@@ -148,6 +148,11 @@ def test_the_website_may_only_load_its_own_files(visitor):
     assert visitor.get("/web/..%2fapp.py").status_code == 404
 
 
+def test_large_requests_are_refused(visitor):
+    assert visitor.post("/api/v1/session", json={"password": "x" * 70_000}).status_code == 413
+    assert visitor.post("/api/v1/session", content=(b"x" for _ in range(3))).status_code == 413, "without a length"
+
+
 # --- Connecting a device ---
 
 
@@ -254,6 +259,20 @@ def test_names_and_removal(device, mqtt):
     assert mqtt.published == [("flk/default/FLK-A1B2C3/state", None), ("flk/default/FLK-A1B2C3/config", None)]
     assert device.delete("/api/v1/devices/FLK-A1B2C3").status_code == 404
     assert device.patch("/api/v1/devices/FLK-A1B2C3", json={"name": "x"}).status_code == 404
+
+
+def test_the_last_state_stays_known_when_a_device_goes_offline(device):
+    report = lambda **state: api.store_message("flk/default/FLK-A1B2C3/state", json.dumps(state).encode())
+    report(online=False)
+    assert device.get("/api/v1/devices").json()[0]["offline_since"] is None, "unknown, it was so before the server started"
+    report(online=True, volume=7)
+    report(online=False)
+    entry = device.get("/api/v1/devices").json()[0]
+    assert entry["state"] == {"online": False, "volume": 7}
+    assert entry["offline_since"] > 0
+    report(online=True)
+    entry = device.get("/api/v1/devices").json()[0]
+    assert (entry["state"], entry["offline_since"]) == ({"online": True}, None)
 
 
 def test_an_offline_device_gets_everything_it_missed(device, mqtt):

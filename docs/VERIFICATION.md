@@ -37,9 +37,10 @@
 - [ ] After a manual `sudo /usr/local/sbin/flk-maintenance-update`, `/` is `ro` again
 - [ ] Hardware watchdog is active (`systemctl show -p RuntimeWatchdogUSec`)
 
-## Multi-tenant remote management (MQTT/HTTPS)
-- [ ] The device reports online under `flk/<tenant>/<device_id>/state`
-- [ ] Device A can **not** access topics of device B or another tenant (ACL test)
+## Remote management
+- [ ] A device connects with address and code, typed on its settings screen, and appears on the website
+- [ ] It connects again by itself after a restart of the server and after a restart of the device
+- [ ] The picture on the website matches the screen, also with a rotation
 - [ ] The dark schedule (`schedule`: `dark_start`/`dark_end`) switches the display off and on correctly **without internet**
 - [ ] Emergency reset with a USB stick holding an empty `flk-reclaim.flag` file cleanly resets pairing and certificates
 

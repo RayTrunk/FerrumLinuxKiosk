@@ -91,11 +91,27 @@ impl Kiosk {
                     "display_power": "on", "schedule": {"dark_start": "22:00", "dark_end": "06:00", "days": []},
                     "display_off_method": "auto", "audio_output": "auto", "osk": "auto", "osk_layout": "de", "save_passwords": true}})
             };
+            let mut server = Value::Null;
             while let Some((request, reply)) = questions.recv().await {
                 let _ = reply.send(match request {
                     Request::Open => serde_json::json!({"ok": false, "why": "pin"}),
                     Request::Unlock { pin } if pin != "1234" => serde_json::json!({"ok": false, "why": "wrong", "left": 4}),
-                    _ => open(),
+                    Request::Pair { code, .. } if code != "482 916" => {
+                        serde_json::json!({"ok": false, "detail": "the code is wrong or not valid any more"})
+                    }
+                    Request::Pair { server: host, .. } => {
+                        server = serde_json::json!({"host": host, "online": true});
+                        serde_json::json!({"ok": true})
+                    }
+                    Request::Unpair => {
+                        server = Value::Null;
+                        serde_json::json!({"ok": true})
+                    }
+                    _ => {
+                        let mut answer = open();
+                        answer["state"]["server"] = server.clone();
+                        answer
+                    }
                 });
             }
         });
@@ -535,5 +551,36 @@ async fn the_settings_screen_covers_the_page_until_it_is_closed() {
     k.keyboard(None).await;
     k.control.send(Control::OpenSettings).await.unwrap();
     k.shows("Enter the PIN").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_settings_screen_connects_to_a_server() {
+    let k = Kiosk::start("connect", None);
+    k.shows("No page configured").await;
+    k.control.send(Control::OpenSettings).await.unwrap();
+    k.shows("Enter the PIN").await;
+    k.type_keys("1234").await;
+    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.shows("(C) R. Trunk").await;
+    let click = |what: &'static str| k.eval(what);
+    click("document.querySelector('[data-sect=device]').click()").await;
+    click("document.querySelector('[data-do=link]').click()").await;
+    k.until("document.activeElement.id === 'server'").await;
+    k.keyboard(Some((Kind::Text, true))).await;
+    k.type_keys("10.0.0.5:8443").await;
+    click("document.getElementById('code').focus()").await;
+    k.type_keys("111 111").await;
+    click("document.querySelector('[data-do=connect]').click()").await;
+    k.shows("The code is wrong or not valid any more.").await;
+    // What has been typed stays, only the code has to be corrected.
+    k.until("document.getElementById('server').value === '10.0.0.5:8443'").await;
+    click("document.getElementById('code').select()").await;
+    k.type_keys("482 916").await;
+    click("document.querySelector('[data-do=connect]').click()").await;
+    k.shows("Connected to this server.").await;
+    click("document.querySelector('[data-do=unlink]').click()").await;
+    click("document.querySelector('.box [data-x=\"1\"]').click()").await;
+    k.shows("Connect to a server").await;
     k.quit().await;
 }

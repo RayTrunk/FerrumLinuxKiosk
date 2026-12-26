@@ -16,7 +16,7 @@ from typing import Annotated, Any, AsyncIterator, Awaitable, Callable, Literal
 
 import paho.mqtt.client as mqtt
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -38,6 +38,7 @@ MAX_ACKS_PER_DEVICE = 50
 MAX_SCREENSHOT = 1024 * 1024
 # Everything but a screenshot is far smaller. A manipulated device must not fill the memory.
 MAX_MESSAGE = 64 * 1024
+MAX_REQUEST = 64 * 1024
 
 # In-memory caches: state_store[tenant][device_id] = {...}, ack_store[(tenant, device_id)][command_id] = {...},
 # screenshot_store[(tenant, device_id)] = (HTTP date, JPEG)
@@ -45,6 +46,8 @@ state_lock = threading.Lock()
 state_store: dict[str, dict[str, dict[str, Any]]] = {}
 ack_store: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
 screenshot_store: dict[tuple[str, str], tuple[str, bytes]] = {}
+# When a device went offline, only known if it happened while the server was running.
+offline_since: dict[tuple[str, str], float] = {}
 mqtt_client: mqtt.Client | None = None
 store: Store
 broker: Broker
@@ -168,6 +171,7 @@ def forget(tenant: str, device_id: str) -> None:
         state_store.get(tenant, {}).pop(device_id, None)
         ack_store.pop((tenant, device_id), None)
         screenshot_store.pop((tenant, device_id), None)
+        offline_since.pop((tenant, device_id), None)
 
 
 def store_message(topic: str, raw: bytes) -> None:
@@ -193,7 +197,13 @@ def store_message(topic: str, raw: bytes) -> None:
         store.confirm(device_id, message_id if isinstance(message_id, str) else None)
     with state_lock:
         if kind == "state":
-            state_store.setdefault(tenant, {})[device_id] = payload
+            before = state_store.setdefault(tenant, {}).get(device_id, {})
+            if payload.get("online"):
+                offline_since.pop((tenant, device_id), None)
+            elif before.get("online"):
+                offline_since[(tenant, device_id)] = time.time()
+            # The farewell of a device says nothing else, the rest is still worth knowing.
+            state_store[tenant][device_id] = payload if payload.get("online") else {**before, **payload}
         elif kind == "cmd/ack" and isinstance(payload.get("id"), str):
             if picture and payload.get("action") == "screenshot":
                 screenshot_store[(tenant, device_id)] = (formatdate(usegmt=True), picture)
@@ -239,7 +249,12 @@ HEADERS = {
 
 @app.middleware("http")
 async def protect(request: Request, proceed: Callable[[Request], Awaitable[Response]]) -> Response:
-    response = await proceed(request)
+    # Anybody can send requests, so they must not fill the memory either.
+    length = request.headers.get("Content-Length", "0")
+    if "Transfer-Encoding" in request.headers or not length.isdecimal() or int(length) > MAX_REQUEST:
+        response: Response = JSONResponse({"detail": "The request is too large or has no length"}, 413)
+    else:
+        response = await proceed(request)
     response.headers.update(HEADERS)
     response.headers.setdefault("Cache-Control", "no-cache")
     return response
@@ -416,6 +431,7 @@ def known_devices() -> list[dict[str, Any]]:
     devices = store.devices()
     with state_lock:
         states = dict(state_store.get(TENANT, {}))
+        since = {device_id: at for (tenant, device_id), at in offline_since.items() if tenant == TENANT}
         pictures = {device_id: taken for (tenant, device_id), (taken, _) in screenshot_store.items() if tenant == TENANT}
     return [
         {
@@ -423,6 +439,7 @@ def known_devices() -> list[dict[str, Any]]:
             "name": device["name"],
             "pending": {k: v for k, v in device["pending"].items() if k != "id"},
             "picture": pictures.get(device_id),
+            "offline_since": since.get(device_id),
             "state": states.get(device_id),
         }
         for device_id, device in devices.items()

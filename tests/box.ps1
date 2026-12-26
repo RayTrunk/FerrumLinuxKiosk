@@ -2,7 +2,7 @@
 .SYNOPSIS
   Start the test server and control the QEMU VM through it (PowerShell 7.3 or later).
 .EXAMPLE
-  .\tests\box.ps1 server                      # Start the server, Ctrl+C stops it
+  .\tests\box.ps1 server                      # Start the server, Ctrl+C stops it. Website: https://localhost:8443
   .\tests\box.ps1 connect                     # Connect the running VM to the server, once
   .\tests\box.ps1 status
   .\tests\box.ps1 display_off                 # also: display_on mute unmute reload restart_browser reboot logs update_now ping
@@ -28,24 +28,23 @@ if ($Action -eq 'server') {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $linuxDir = wsl -d $Distro -- wslpath -a $dir.Replace('\', '/')
     $script = wsl -d $Distro -- wslpath -a "$PSScriptRoot/server.sh".Replace('\', '/')
-    wsl -d $Distro -- bash $script $linuxDir $Device
+    wsl -d $Distro -- bash $script $linuxDir
     return
 }
 if (-not (Test-Path "$dir\api-key")) { throw 'The test server has never been started. First run: .\tests\box.ps1 server' }
 
+$api = 'https://localhost:8443/api/v1'
+# The certificate is made by the test server itself, and the request does not leave this computer.
+$request = @{ Headers = @{ 'X-API-Key' = (Get-Content "$dir\api-key" -Raw).Trim() }; ContentType = 'application/json'; SkipCertificateCheck = $true }
+
 if ($Action -eq 'connect') {
-    $ca = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$dir\mosquitto\config\certs\ca.crt"))
-    $token = (Get-Content "$dir\device-token" -Raw).Trim()
-    $setup = "set -e; umask 077; echo $ca | base64 -d > /data/certs/ca.crt; echo $token > /data/certs/mqtt-token.txt; " +
-        "sed -i 's/^TENANT_ID=.*/TENANT_ID=test/; s/^MQTT_HOST=.*/MQTT_HOST=10.0.2.2/; s/^MQTT_PORT=.*/MQTT_PORT=8883/; s/^MQTT_TLS=.*/MQTT_TLS=true/' /data/config/flk.conf; " +
-        'chmod 644 /data/config/flk.conf; systemctl restart flk-agent; sleep 4; journalctl -u flk-agent -n 3 -o cat --no-pager'
-    ssh -n -i "$VmDir\ssh-key" -p 2240 -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR root@127.0.0.1 $setup
+    $code = (Invoke-RestMethod "$api/pairing" -Method Post @request).code
+    # 10.0.2.2 is this computer as seen from the VM.
+    ssh -n -i "$VmDir\ssh-key" -p 2240 -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o LogLevel=ERROR root@127.0.0.1 "flk ctl connect 10.0.2.2:8443 $code"
     return
 }
 
-$api = 'http://localhost:8080/api/v1/tenants/test/devices'
-$request = @{ Headers = @{ 'X-API-Key' = (Get-Content "$dir\api-key" -Raw).Trim() }; ContentType = 'application/json' }
-
+$api = "$api/tenants/default/devices"
 if ($Action -eq 'status') {
     $state = (Invoke-RestMethod $api @request).devices.$Device
     if (-not $state) { throw "$Device has not reported yet. Is the VM running and did 'connect' succeed?" }

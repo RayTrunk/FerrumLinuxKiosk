@@ -266,8 +266,15 @@ Each phase is its own branch and is merged only after its checks pass on the tes
 | **2. Control** | `flk agent` replaces Python, sound, display, schedule, telemetry, `flk ctl` | Everything in 5.1 and 5.2 works except keyboard, PIN, screenshot and app update. The monitor goes to standby and wakes up, black picture works, CEC if an adapter is available. The current server controls the new agent. |
 | **3. Local operation** | OSK with both layouts, settings screen with PIN | A new device can be set up completely without a server. The page cannot reach the settings screen. Keyboard input works in normal pages, embedded pages and full-screen elements, and on pages with a strict Content Security Policy. Checked on a real touchscreen. |
 | **4. Server** | API fields, commands, screenshot on both sides | Tests for limits and for old devices pass. |
+| **4b. Website** | management website, one container, connecting devices with a code | Every control works in a real browser. The test device connects with a code and is controlled from the website. Devices are isolated, wrong codes and passwords are limited. |
 | **5. Updates** | GitHub releases, app packages with system part, signature, rollback, browser rollback with profile copy | A wrong signature is rejected. A deliberately broken version and a power cut during the update both end in a working device. |
 | **6. Delivery** | `install.sh`, ISO with the approved screens below, README, checklist | Fresh installation with UEFI and BIOS works, an existing device can be converted with `install.sh` without losing its config. |
+
+### Management website (approved on 2026-12-26)
+
+For people who host the server themselves: one account, one container, no tenants visible. The overview is a wall with the screens of all devices, upright ones stay upright. The topics keep the tenant, so that a hosted version stays possible.
+
+[Overview](admin/1-overview.png), [device](admin/2-device.png), [several devices](admin/3-selection.png), [adding a device](admin/4-add.png), [first start](admin/5-first-start.png), [light](admin/6-light.png), [phone](admin/7-phone.png)
 
 ### Installer screens (approved on 2026-12-26)
 

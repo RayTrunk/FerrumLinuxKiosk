@@ -1,6 +1,6 @@
 # FLK – Ferrum Linux Kiosk
 
-Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web page in **Chromium**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and **multi-tenant remote management over MQTT/HTTPS**.
+Minimal **x86 digital signage kiosk OS** that survives power loss. It is based on **Debian 13 (Trixie, no desktop)** and shows a web page in **Chromium**, with a **Plymouth boot logo**, **read-only root filesystem (`overlayfs`)**, **hardware and software watchdog**, **nightly security updates** and a **management website to host yourself**.
 
 ![FLK boot logo](assets/flk-boot-logo.svg)
 
@@ -17,7 +17,7 @@ Minimal **x86 digital signage kiosk OS** that survives power loss. It is based o
 | **Sound and display** | Volume, mute, output, resolution, rotation and dark hours change without restarting the browser |
 | **On-screen keyboard** | German and English, appears for text fields when there is a touchscreen, above every page |
 | **Local control** | Settings screen with a PIN, and `flk ctl` for root on the device |
-| **Remote management** | Multi-tenant MQTT over TLS (`flk/<tenant>/<device_id>/...`) + FastAPI REST bridge |
+| **Remote management** | Website with all devices and pictures of their screens, in one container. New devices connect with a code. MQTT over TLS, REST API for other programs |
 | **Emergency reset** | A USB stick with `flk-reclaim.flag` clears pairing and certificates without a reinstall |
 
 ## Directory layout
@@ -44,9 +44,8 @@ ferrum-linux-kiosk/
 │       └── plymouth/themes/flk/      # Silent boot splash theme
 ├── app/                              # Rust: browser session, status screen, agent and flk ctl
 ├── server/
-│   ├── docker-compose.yml            # Mosquitto (TLS + ACL) + FastAPI management API
-│   ├── mosquitto/config/             # Broker configuration & multi-tenant ACL example
-│   └── api/                          # FastAPI REST <-> MQTT bridge
+│   ├── Dockerfile, docker-compose.yml
+│   └── api/                          # Website, REST API, and the MQTT broker it runs
 ├── tests/                            # pytest: API, shell scripts; QEMU test scripts
 └── docs/
     └── VERIFICATION.md               # Hardware acceptance & BIOS checklist
@@ -78,28 +77,51 @@ sudo ./installer/install.sh
 sudo ./installer/install.sh --no-ro
 ```
 
-### 3. Start the central multi-tenant server
+### 3. Host the management website
+Needs Docker, nothing else:
 ```bash
 cd server
-cp mosquitto/config/acl.example mosquitto/config/acl
-# Put the TLS certificates into mosquitto/config/certs/ (your own CA as ca.crt) and create the password file:
-# mosquitto_passwd -c mosquitto/config/passwd flk-server
-# mosquitto_passwd mosquitto/config/passwd FLK-A1B2C3
-# Required by the API, docker compose does not start without them:
-echo "MQTT_ADMIN_PASS=<password of flk-server>" > .env
-echo "FLK_API_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up -d --build
 ```
+1. Open `https://<address of the server>:8443` within 30 minutes and set the password. The server makes its own certificate, so the browser warns once.
+2. Choose "Add device". The website shows its address and a code of six digits.
+3. On the device, open the settings (Ctrl+Alt+S, or hold the top left corner for 5 seconds), then "Device", "Connect to a server", and type both. Or as root: `flk ctl connect <address>:8443 <code>`.
 
-The API speaks unencrypted HTTP on port 8080. Put a reverse proxy with TLS in front of it for access from outside.
+The devices need the ports 8443 (only to connect) and 8883. Set these in `server/.env` if needed:
 
-`GET /api/v1/tenants/<tenant>/devices/<device_id>/acks/<id>` returns the result of a command (for example `logs`). The `id` is part of the response to the command. The API keeps the last 50 results per device in memory.
+| Variable | Meaning |
+|---|---|
+| `FLK_HOST` | Names or addresses for the certificate of the website, separated by spaces |
+| `FLK_WEB_TLS=false` | The website speaks HTTP, for a reverse proxy that provides HTTPS. Do not make it reachable without one, signing in does not work then. |
+| `FLK_API_KEY` | Allows other programs to use the API with the header `X-API-Key` |
 
-The command `screenshot` asks the device for a picture of its screen, at most 960 pixels wide. When its result has arrived, `GET /api/v1/tenants/<tenant>/devices/<device_id>/screenshot` returns the JPEG. Only the latest one per device is kept, and only in memory. It shows everything that is on the screen, also what a visitor is typing.
+**Backup:** "Account", "Download backup" returns one file with all devices, names and credentials, so keep it safe. To restore it, stop the server and put the file into the volume as `flk.db`:
+```bash
+docker compose stop
+docker compose run --rm --no-deps -v "$PWD/flk-2026-12-26.db:/backup.db:ro" flk sh -c 'cat /backup.db > /data/flk.db'
+docker compose start
+```
+
+**Forgotten password:** this lets you set a new one, the devices stay:
+```bash
+docker compose exec flk python -c 'import sqlite3; d = sqlite3.connect("/data/flk.db"); d.execute("DELETE FROM meta WHERE key = \'password\'"); d.execute("DELETE FROM session"); d.commit()'
+docker compose restart
+```
+
+**How a device connects:** both sides prove with SPAKE2 that they know the code, without revealing it. An attacker in between gets one guess per attempt, and five wrong attempts end the code. Then the device receives its own password and the certificate authority of the server, and accepts nothing else from then on. Every device can only read and write its own topics.
+
+**Pictures of the screens** are taken only while somebody has the website open, at most 960 pixels wide. Only the latest one per device is kept, and only in memory. It shows everything that is on the screen, also what a visitor is typing.
+
+**API:** all paths are listed in `/openapi.json`. The website uses the tenant `default`.
+- `PUT /api/v1/tenants/default/devices/<device_id>/config` changes settings, `POST …/cmd` sends a command. Both return an `id`.
+- `GET …/acks/<id>` returns the result (for example of `logs`), 404 while there is none. The last 50 per device are kept in memory.
+- `GET …/screenshot` returns the picture that the command `screenshot` has taken.
+- Settings for a device that is offline are collected until it confirms them.
 
 ### 4. Tests
 ```bash
-sudo apt install -y python3-pytest python3-paho-mqtt python3-fastapi python3-httpx shellcheck
+sudo apt install -y python3-pytest python3-paho-mqtt python3-fastapi python3-httpx python3-uvicorn python3-spake2 python3-cryptography mosquitto shellcheck
+sudo apt install -y chromium chromium-driver python3-selenium python3-pil     # for the tests of the website
 python3 -m pytest tests
 (cd app && cargo test --lib --test agent)
 ./tests/browser.sh     # with real Chromium, needs Docker
@@ -158,9 +180,10 @@ sudo flk ctl screenshot /tmp/screen.jpg
 Notes:
 - Invalid fields in `config` are not applied. The acknowledgement names them in `rejected`, and `ok` is false.
 - Devices with older software ignore settings they do not know and report unknown commands as failed.
-- A `config` replaces the stored one. A device that is offline only gets the last message, so send all settings that should differ from the device's own.
+- A `config` replaces the stored one, so a device that was offline only gets the last message. The included server therefore repeats what has not been confirmed.
+- An `id` in `config` is optional. The acknowledgement repeats it, and a stored message with a new `id` counts completely.
 - Commands are not settings: `set_volume`, `mute` and `unmute` apply until that setting changes or the device restarts.
-- The broker sends the last `config` again on every connection. This does not undo a change made on the device. A new message always counts.
+- The broker sends the last `config` again on every connection. This does not undo a change made on the device.
 - While the display is off, sound is off as well.
 - `display_on` and `display_off` apply until the schedule switches, `display_power` or `schedule` changes, or the device restarts.
 - `days` (0 = Monday) is the day on which the dark window starts. Friday 22:00 to 06:00 therefore ends early on Saturday.
