@@ -119,7 +119,16 @@ impl Core {
         } else {
             Some(std::mem::take(&mut self.server))
         };
+        // A message with a number is new unless it is the one that has been applied last.
+        let is_new = match (message.get("id"), &known) {
+            (Some(id), Some(known)) => known.get("id") != Some(id),
+            _ => source != Source::Resent,
+        };
         for (name, value) in message {
+            if name == "id" {
+                self.server.insert(name.clone(), value.clone());
+                continue;
+            }
             let entries = match check(name, value) {
                 Ok(Some(entries)) => entries,
                 Ok(None) => {
@@ -133,7 +142,7 @@ impl Core {
             };
             if let Some(known) = &known {
                 self.server.insert(name.clone(), value.clone());
-                if source == Source::Resent && known.get(name) == Some(value) {
+                if !is_new && known.get(name) == Some(value) {
                     continue;
                 }
             }
@@ -255,6 +264,16 @@ mod tests {
         apply(&mut c, Source::Server, json!({"rotation": 90}));
         apply(&mut c, Source::Local, json!({"volume": 80}));
         assert_eq!(apply(&mut c, Source::Resent, json!({"volume": 30})).changed, ["VOLUME"]);
+    }
+
+    #[test]
+    fn the_number_of_a_message_tells_whether_it_is_new() {
+        let mut c = core("");
+        assert_eq!(apply(&mut c, Source::Server, json!({"id": "a", "volume": 30})).rejected, [].into());
+        apply(&mut c, Source::Local, json!({"volume": 80}));
+        assert!(apply(&mut c, Source::Resent, json!({"id": "a", "volume": 30})).changed.is_empty());
+        // Sent while the device was away, with the same value as before.
+        assert_eq!(apply(&mut c, Source::Resent, json!({"id": "b", "volume": 30})).changed, ["VOLUME"]);
     }
 
     #[test]

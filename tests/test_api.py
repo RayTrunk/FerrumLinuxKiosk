@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app as api
+from store import Store
 
 KEY = {"X-API-Key": "secret"}
 DEVICE = "/api/v1/tenants/acme/devices/FLK-A1B2C3"
@@ -26,6 +27,7 @@ def broker(monkeypatch):
     fake = FakeMqtt()
     monkeypatch.setattr(api, "mqtt_client", fake)
     monkeypatch.setattr(api, "API_KEY", "secret")
+    monkeypatch.setattr(api, "store", Store(":memory:"), raising=False)
     return fake
 
 
@@ -36,7 +38,8 @@ def http(broker):
 
 def test_missing_server_key_blocks_requests(http, broker, monkeypatch):
     monkeypatch.setattr(api, "API_KEY", "")
-    assert http.post(f"{DEVICE}/cmd", json={"action": "reboot"}).status_code == 503
+    assert http.post(f"{DEVICE}/cmd", json={"action": "reboot"}).status_code == 401
+    assert http.post(f"{DEVICE}/cmd", json={"action": "reboot"}, headers={"X-API-Key": ""}).status_code == 401
     assert broker.published == []
 
 
@@ -51,7 +54,7 @@ def test_valid_key_sends_command(http, broker):
     assert broker.published == [("flk/acme/FLK-A1B2C3/cmd", {"id": res.json()["id"], "action": "ping"})]
 
 
-@pytest.mark.parametrize("tenant, device", [("+", "FLK-1"), ("acme", "+"), ("acme", "%23")])
+@pytest.mark.parametrize("tenant, device", [("+", "FLK-1"), ("acme", "+"), ("acme", "%23"), ("acme", "%2E%2E"), ("%2E", "FLK-1")])
 def test_topic_wildcards_are_rejected(http, tenant, device):
     url = f"/api/v1/tenants/{tenant}/devices/{device}/cmd"
     assert http.post(url, json={"action": "ping"}, headers=KEY).status_code == 422
@@ -99,8 +102,9 @@ def test_every_new_setting_reaches_the_device(http, broker):
         "volume": 0, "muted": False, "audio_output": "hdmi", "local_volume_keys": True, "osk": "on", "osk_layout": "en",
         "save_passwords": False, "av1": "off",
     }  # fmt: skip
-    assert config(http, **settings).status_code == 200
-    assert broker.published == [("flk/acme/FLK-A1B2C3/config", settings)]
+    res = config(http, **settings)
+    assert res.status_code == 200
+    assert broker.published == [("flk/acme/FLK-A1B2C3/config", {**settings, "id": res.json()["id"]})]
 
 
 @pytest.mark.parametrize(

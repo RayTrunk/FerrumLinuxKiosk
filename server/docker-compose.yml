@@ -1,31 +1,20 @@
 services:
-  mosquitto:
-    image: eclipse-mosquitto:2
-    container_name: flk-mosquitto
+  flk:
+    build: .
+    container_name: flk-server
     restart: unless-stopped
     ports:
-      - "8883:8883"
+      - "8443:8443"  # website, and where new devices connect
+      - "8883:8883"  # devices
     volumes:
-      - ./mosquitto/config:/mosquitto/config:ro
-      - mosquitto_data:/mosquitto/data
-      - mosquitto_log:/mosquitto/log
-
-  api:
-    build: ./api
-    container_name: flk-api
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
+      - flk_data:/data
     environment:
-      MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
-      # Required, set both in server/.env
-      MQTT_ADMIN_USER: ${MQTT_ADMIN_USER:-flk-server}
-      MQTT_ADMIN_PASS: ${MQTT_ADMIN_PASS:?set MQTT_ADMIN_PASS in server/.env}
-      FLK_API_KEY: ${FLK_API_KEY:?set FLK_API_KEY in server/.env}
-    depends_on:
-      - mosquitto
+      # Names or addresses for the certificate of the website, for example "flk.example.com 192.168.1.5"
+      FLK_HOST: ${FLK_HOST:-}
+      # "false" behind a reverse proxy that provides HTTPS
+      FLK_WEB_TLS: ${FLK_WEB_TLS:-true}
+      # Only for other programs that use the API
+      FLK_API_KEY: ${FLK_API_KEY:-}
 
 volumes:
-  mosquitto_data:
-  mosquitto_log:
+  flk_data:

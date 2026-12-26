@@ -12,6 +12,7 @@ pub mod osk;
 pub mod osk_window;
 pub mod outputs;
 pub mod page;
+pub mod pair;
 pub mod panel;
 pub mod pin;
 pub mod schedule;

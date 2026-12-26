@@ -129,6 +129,8 @@ const flk = window.flk = { answer(id, value) { waiting.get(id)?.(value); waiting
 
 /* An address that has not been opened yet. */
 let typed = null;
+/* What has been typed to connect a server, null while the fields are hidden. */
+let link = null;
 let S = null, D = null, sect = 'page', message = '', shown = '', used = Date.now();
 const mode = m => { const [s, hz] = m.split('@'); return `${s.replace('x', ' × ')}${hz ? `, ${hz} Hz` : ''}`; };
 
@@ -156,13 +158,22 @@ const PANES = {
   keyboard: [t('Tastatur', 'Keyboard'), () => row(t('Bildschirmtastatur', 'On-screen keyboard'), { auto: t('Erscheint nur, wenn ein Touchscreen angeschlossen ist.', 'Appears only if a touchscreen is connected.'), on: t('Erscheint immer, wenn ein Textfeld ausgewählt wird.', 'Appears whenever a text field is selected.'), off: t('Erscheint nie.', 'Never appears.') }[S.osk], seg('osk', t('Bildschirmtastatur', 'On-screen keyboard'), [['auto', t('Automatisch', 'Automatic')], ['on', t('Ein', 'On')], ['off', t('Aus', 'Off')]]), 'stack')
     + row(t('Belegung', 'Layout'), '', seg('osk_layout', t('Belegung', 'Layout'), [['de', t('Deutsch', 'German')], ['en', t('Englisch', 'English')]]), 'stack')],
   device: [t('Gerät', 'Device'), () => [[t('Geräte-ID', 'Device ID'), DEVICE.id], ...DEVICE.links, ['FLK', D.app_version], ['Chromium', (D.browser_version ?? '').replace('Chromium ', '')], ['System', t('Basiert auf Debian 13', 'Based on Debian 13')]].map(([a, b]) => row(a, '', `<span class="value">${esc(b)}</span>`)).join('')
+    + server()
     + row(t('PIN für die Einstellungen', 'PIN for the settings'), D.settings_pin_set ? '' : t('Ohne PIN lassen sich die Einstellungen hier nicht mehr öffnen, sobald eine Seite läuft.', 'Without a PIN the settings cannot be opened here once a page is running.'), act('pin', D.settings_pin_set ? t('PIN ändern', 'Change PIN') : t('PIN festlegen', 'Set PIN')))
     + row('Updates', t('Installiert werden sie sonst jede Nacht um 3 Uhr.', 'They are otherwise installed every night at 3.'), act('update', t('Jetzt installieren', 'Install now')))
     + row(t('Gerät neu starten', 'Restart the device'), '', act('reboot', t('Neu starten', 'Restart')))],
 };
 
+function server() {
+  if (D.server) return row(esc(D.server.host), D.server.online ? t('Mit diesem Server verbunden.', 'Connected to this server.') : t('Dieser Server ist gerade nicht erreichbar.', 'This server cannot be reached right now.'), act('unlink', t('Trennen', 'Disconnect')));
+  if (!link) return row('Server', t('Damit lässt sich das Gerät aus der Ferne steuern.', 'Lets you control the device from elsewhere.'), act('link', t('Mit Server verbinden', 'Connect to a server')));
+  return `<div class="row full"><label class="l" for="server">${t('Serveradresse', 'Server address')}</label><input class="field url" id="server" value="${esc(link.server)}" placeholder="flk.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="l" for="code">${t('Code, den die Verwaltung unter „Gerät hinzufügen“ zeigt', 'Code that the management shows under “Add device”')}</label><div class="url-line"><input class="field mono" id="code" inputmode="numeric" value="${esc(link.code)}" autocomplete="off">${act('connect', t('Verbinden', 'Connect'), 'main')}</div>
+    <div>${act('nolink', t('Abbrechen', 'Cancel'))}</div></div>`;
+}
+
 function draw() {
-  shown = JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set]);
+  shown = JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set, D.server]);
   const [title, pane] = PANES[sect], old = $('.pane')?.scrollTop ?? 0;
   stage.innerHTML = `<section class="settings"><header class="top"><h1>${t('Einstellungen', 'Settings')}</h1><span class="id mono">${esc(DEVICE.id)}</span>${act('done', t('Fertig', 'Done'))}</header>
   <nav class="nav" aria-label="${t('Bereiche', 'Sections')}">${Object.entries(PANES).map(([k, [l]]) => `<button data-sect="${k}" aria-current="${k === sect}">${l}</button>`).join('')}</nav><div class="pane"><h2>${title}</h2><p class="alert" role="alert">${esc(message)}</p>${pane()}</div><footer class="foot">(C) R. Trunk</footer></section>`;
@@ -224,6 +235,14 @@ function problem(r) {
   if (!r) return t('FLK antwortet nicht. Bitte noch einmal versuchen.', 'FLK does not answer. Please try again.');
   const field = Object.keys(r.rejected ?? {})[0];
   if (field) return NAMES[field] ?? `${field}: ${r.rejected[field]}`;
+  const said = [
+    [/code is wrong/, t('Der Code ist falsch oder nicht mehr gültig.', 'The code is wrong or not valid any more.')],
+    [/must have 6 digits/, t('Der Code hat 6 Ziffern.', 'The code has 6 digits.')],
+    [/address of the server|port is invalid/, t('Diese Serveradresse ist nicht gültig.', 'This server address is not valid.')],
+    [/cannot be reached|does not answer/, t('Der Server ist nicht erreichbar. Bitte Adresse und Netzwerk prüfen.', 'The server cannot be reached. Please check the address and the network.')],
+    [/not an FLK server|not use HTTPS|not know the code/, t('Unter dieser Adresse antwortet kein FLK-Server. Fehlt der Port, zum Beispiel :8443?', 'No FLK server answers at this address. Is the port missing, for example :8443?')],
+  ].find(([pattern]) => pattern.test(r.detail));
+  if (said) return said[1];
   if (/does not offer/.test(r.detail)) return t('Der Bildschirm bietet das nicht an.', 'The display does not offer this.');
   return r.detail || t('Das hat nicht geklappt.', 'That did not work.');
 }
@@ -263,18 +282,26 @@ stage.addEventListener('click', async e => {
     if (await save({ player_url: url }, '#url')) { typed = null; leave(); }
   }
   if (d.do === 'reload') { const r = await ask({ command: { action: 'reload' } }); if (r?.ok) close(); else { message = S.player_url ? problem(r) : t('Es ist keine Seite eingerichtet.', 'No page is configured.'); again('[data-do=reload]'); } }
+  if (d.do === 'link') { link = { server: '', code: '' }; message = ''; again('#server'); }
+  if (d.do === 'nolink') { link = null; message = ''; again('[data-do=link]'); }
+  if (d.do === 'connect') {
+    b.disabled = true; $('.pane .alert').textContent = t('Verbindung wird aufgebaut.', 'Connecting.');
+    const r = await ask({ pair: link }); message = r?.ok ? '' : problem(r); if (r?.ok) link = null;
+    await load(); again(r?.ok ? '[data-do=unlink]' : '#code');
+  }
+  if (d.do === 'unlink') question(t('Vom Server trennen?', 'Disconnect from the server?'), t('Das Gerät zeigt seine Seite weiter, lässt sich aber nicht mehr aus der Ferne steuern.', 'The device keeps showing its page but cannot be controlled from elsewhere any more.'), t('Trennen', 'Disconnect'), async () => { const r = await ask('unpair'); message = r?.ok ? '' : problem(r); await load(); again('[data-do=link]'); });
   if (d.do === 'pin') newPin(() => { $('.veil')?.remove(); again('[data-do=pin]'); });
   if (d.do === 'update') question(t('Updates jetzt installieren?', 'Install updates now?'), t('Das dauert einige Minuten. Danach startet das Gerät neu.', 'This takes some minutes. The device restarts afterwards.'), t('Installieren', 'Install'), async () => { const r = await ask({ command: { action: 'update_now' } }); message = r?.ok ? t('Die Updates werden installiert. Das Gerät startet danach von selbst neu.', 'The updates are being installed. The device restarts by itself.') : problem(r); again('[data-do=update]'); });
   if (d.do === 'reboot') question(t('Gerät neu starten?', 'Restart the device?'), t('Der Bildschirm bleibt etwa eine Minute dunkel.', 'The display stays dark for about a minute.'), t('Neu starten', 'Restart'), async () => { const r = await ask({ command: { action: 'reboot' } }); if (!r?.ok) { message = problem(r); draw(); } });
 });
-stage.addEventListener('input', e => { if (e.target.id === 'url') typed = e.target.value; if (e.target.type === 'range') { const v = e.target.value; e.target.style.setProperty('--v', v + '%'); $('output').textContent = v + ' %'; } });
+stage.addEventListener('input', e => { if (e.target.id === 'url') typed = e.target.value; if (link && e.target.id in link) link[e.target.id] = e.target.value; if (e.target.type === 'range') { const v = e.target.value; e.target.style.setProperty('--v', v + '%'); $('output').textContent = v + ' %'; } });
 stage.addEventListener('change', e => {
   const d = e.target.dataset;
   if (e.target.type === 'range') save({ volume: +e.target.value }, 'input[type=range]');
   if (d.sel) attempt({ resolution: e.target.value }, '[data-sel=resolution]');
   if (d.time && e.target.value) save({ schedule: { ...S.schedule, [d.time]: e.target.value } }, `[data-time=${d.time}]`);
 });
-stage.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'url') $('[data-do=open]').click(); if (e.key === 'Escape' && !$('.veil')) leave(); });
+stage.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'url') $('[data-do=open]').click(); if (e.key === 'Enter' && e.target.id === 'code') $('[data-do=connect]').click(); if (e.key === 'Escape' && !$('.veil')) leave(); });
 for (const type of ['pointerdown', 'keydown', 'input']) addEventListener(type, () => used = Date.now(), true);
 // Chromium also reports a pointer that does not move.
 let place = '';
@@ -297,7 +324,7 @@ setInterval(async () => {
   if (!S) return;
   await load();
   const busy = $('.veil') || document.activeElement?.matches('input, select');
-  if (!busy && shown !== JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set])) { const f = document.activeElement?.dataset ?? {}, k = Object.keys(f)[0]; again(k ? `[data-${k}="${f[k]}"]` : 'none'); }
+  if (!busy && shown !== JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set, D.server])) { const f = document.activeElement?.dataset ?? {}, k = Object.keys(f)[0]; again(k ? `[data-${k}="${f[k]}"]` : 'none'); }
 }, 2000);
 fit(); ask('open').then(enter);
 </script>

@@ -19,6 +19,8 @@ pub enum Hello {
     Status,
     Config(serde_json::Map<String, Value>),
     Command(Value),
+    Pair { server: String, code: String },
+    Unpair,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,6 +67,12 @@ pub enum Request {
     },
     Keep(bool),
     Command(Value),
+    /// Connects to a server with the code that it shows.
+    Pair {
+        server: String,
+        code: String,
+    },
+    Unpair,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

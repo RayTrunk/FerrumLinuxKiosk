@@ -360,95 +360,127 @@ async fn an_unconfirmed_resolution_returns() {
     assert_eq!(session.ask(Request::Keep(true)).await.0["ok"], false, "nothing is left to confirm");
 }
 
-/// One request to the management API of the test server.
+/// One request to the API of the test server.
 async fn api(key: &str, method: &str, path: &str, body: Value) -> Value {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let body = body.to_string();
-    let mut stream = tokio::net::TcpStream::connect("127.0.0.1:8080").await.unwrap();
-    let head = format!(
-        "{method} /api/v1/tenants/test/devices{path} HTTP/1.0\r\nX-API-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
-    stream.write_all((head + &body).as_bytes()).await.unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).await.unwrap();
-    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+    let url = format!("https://localhost:8443/api/v1/{path}");
+    let (key, body) = (format!("X-API-Key: {key}"), body.to_string());
+    let args = [
+        "-sk",
+        "-X",
+        method,
+        "-H",
+        &key,
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &body,
+        &url,
+    ];
+    let out = tokio::process::Command::new("curl").args(args).output().await.unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
 }
 
 /// Needs the server of tests/server.sh, `FLK_TEST_SERVER` is its folder.
 #[tokio::test]
 async fn the_server_controls_the_device() {
-    let Ok(server) = std::env::var("FLK_TEST_SERVER").map(PathBuf::from) else {
+    const DEVICE: &str = "tenants/default/devices/FLK-TEST01";
+    let Ok(folder) = std::env::var("FLK_TEST_SERVER").map(PathBuf::from) else {
         return;
     };
-    let secret = |name: &str| std::fs::read_to_string(server.join(name)).unwrap().trim().to_string();
+    let key = std::fs::read_to_string(folder.join("api-key")).unwrap().trim().to_string();
+    let key = key.as_str();
     let mut d = Device::new("server", CONF).await;
-    let certs = d.dir.join("data/certs");
-    std::fs::create_dir_all(&certs).unwrap();
-    std::fs::copy(server.join("mosquitto/config/certs/ca.crt"), certs.join("ca.crt")).unwrap();
-    std::fs::write(certs.join("mqtt-token.txt"), secret("device-token")).unwrap();
-    std::fs::write(d.dir.join("data/identity.json"), r#"{"device_id": "FLK-123456"}"#).unwrap();
-    std::fs::write(
-        d.dir.join("flk.conf"),
-        "TENANT_ID=test\nMQTT_HOST=127.0.0.1\nMQTT_PORT=8883\nROOM=lobby\n",
-    )
-    .unwrap();
-    let key = secret("api-key");
-    let device = || async { api(&key, "GET", "", json!({})).await["devices"]["FLK-123456"].clone() };
+    let device = || async {
+        let all = api(key, "GET", "devices", json!({})).await;
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "FLK-TEST01")
+            .cloned()
+            .unwrap_or_default()
+    };
     let reaches = |field: &'static str, wanted: Value| async move {
-        for _ in 0..50 {
-            if device().await[field] == wanted {
+        for _ in 0..80 {
+            if device().await["state"][field] == wanted {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("{field} is {}, not {wanted}", device().await[field]);
+        panic!("{field} is {}, not {wanted}", device().await["state"][field]);
     };
-    // Clears what an earlier run has left on the broker.
-    api(&key, "PUT", "/FLK-123456/config", json!({"rotation": 0})).await;
-    d.start(None).await;
-    reaches("online", json!(true)).await;
+    let config = |fields: Value| async move { api(key, "PUT", &format!("{DEVICE}/config"), fields).await };
+    let pair = |server: &str, code: &str| Hello::Pair {
+        server: server.into(),
+        code: code.into(),
+    };
 
-    api(&key, "PUT", "/FLK-123456/config", json!({"rotation": 90, "display_power": "off"})).await;
+    // Anything but the right server with the right code changes nothing.
+    let code = api(key, "POST", "pairing", json!({})).await["code"].as_str().unwrap().to_string();
+    let wrong = format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000);
+    let before = d.read("flk.conf");
+    assert_eq!(
+        d.ask(pair("localhost:8443", &wrong)).await["detail"],
+        "the code is wrong or not valid any more"
+    );
+    assert_eq!(d.ask(pair("localhost:8883", &code)).await["detail"], "this is not an FLK server");
+    assert_eq!(d.ask(pair("localhost:8443", "12")).await["detail"], "the code must have 6 digits");
+    assert_eq!((d.read("flk.conf"), d.read("data/certs/ca.crt")), (before, String::new()));
+
+    assert_eq!(
+        d.ask(pair("localhost:8443", &code)).await,
+        json!({"ok": true, "detail": "connected"})
+    );
+    reaches("online", json!(true)).await;
+    assert!(d.read("flk.conf").contains("ROOM='it'\"'\"'s here'"), "everything else is kept");
+    for secret in ["ca.crt", "mqtt-token.txt"] {
+        let mode = std::fs::metadata(d.dir.join("data/certs").join(secret))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{secret}");
+    }
+
+    config(json!({"rotation": 90, "display_power": "off"})).await;
     reaches("rotation", json!("90")).await;
     reaches("display_power", json!("off")).await;
-    assert!(d.read("flk.conf").contains("DISPLAY_ROTATION='90'"));
+    assert_eq!(device().await["pending"], json!({}), "the device has confirmed it");
 
-    let id = api(&key, "POST", "/FLK-123456/cmd", json!({"action": "ping"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let command = |body: Value| async move { api(key, "POST", &format!("{DEVICE}/cmd"), body).await };
+    let id = command(json!({"action": "ping"})).await["id"].as_str().unwrap().to_string();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let ack = api(&key, "GET", &format!("/FLK-123456/acks/{id}"), json!({})).await;
+    let ack = api(key, "GET", &format!("{DEVICE}/acks/{id}"), json!({})).await;
     assert_eq!(ack["detail"], "pong");
+    command(json!({"action": "set_pin", "pin": "0815"})).await;
+    reaches("settings_pin_set", json!(true)).await;
 
     // Sending the same value again is an order, even if the device has a different one by now.
-    api(
-        &key,
-        "PUT",
-        "/FLK-123456/config",
-        json!({"volume": 33, "rotation": 90, "osk": "on"}),
-    )
-    .await;
+    config(json!({"volume": 33})).await;
     reaches("volume", json!(33)).await;
     d.set(json!({"volume": 66})).await;
     reaches("volume", json!(66)).await;
-    api(
-        &key,
-        "PUT",
-        "/FLK-123456/config",
-        json!({"volume": 33, "rotation": 90, "osk": "on"}),
-    )
-    .await;
+    config(json!({"volume": 33})).await;
     reaches("volume", json!(33)).await;
-    let pin = api(&key, "POST", "/FLK-123456/cmd", json!({"action": "set_pin", "pin": "0815"})).await;
-    assert_eq!(pin["ok"], true);
-    reaches("settings_pin_set", json!(true)).await;
 
     // A change on the device survives the stored message that comes with the next connection.
-    d.set(json!({"rotation": 180})).await;
+    d.set(json!({"volume": 66})).await;
+    reaches("volume", json!(66)).await;
     d.start(None).await;
-    reaches("rotation", json!("180")).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    reaches("rotation", json!("180")).await;
+    reaches("volume", json!(66)).await;
+
+    // What was sent while the device was away arrives, even the same value.
+    d.task.abort();
+    reaches("online", json!(false)).await;
+    config(json!({"volume": 33})).await;
+    config(json!({"osk": "on"})).await;
+    assert_eq!(device().await["pending"], json!({"volume": 33, "osk": "on"}));
+    d.start(None).await;
+    reaches("volume", json!(33)).await;
+    assert_eq!(device().await["state"]["settings"]["osk"], "on");
+
+    assert_eq!(d.ask(Hello::Unpair).await["ok"], true);
+    reaches("online", json!(false)).await;
+    assert_eq!(d.ask(Hello::Status).await["server"], Value::Null);
+    assert_eq!(d.read("data/certs/mqtt-token.txt"), "");
+    assert_eq!(api(key, "DELETE", "devices/FLK-TEST01", json!({})).await["ok"], true);
 }

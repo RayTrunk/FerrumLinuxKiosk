@@ -7,7 +7,7 @@ use crate::schedule::Moment;
 use crate::settings::Settings;
 use crate::telemetry::Sampler;
 use crate::wire::{receive, send, Hello, Request, Status, Task, ToAgent, ToSession};
-use crate::{mqtt, tv};
+use crate::{mqtt, pair, tv};
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -71,7 +71,9 @@ pub enum Event {
         /// The broker had stored it before this connection.
         resent: bool,
     },
-    Online(bool),
+    /// The connection to the server has changed.
+    Online,
+    Paired(pair::Access, oneshot::Sender<Result<()>>),
     Local(Hello, oneshot::Sender<Value>),
     SessionStarted(u64, mpsc::UnboundedSender<ToSession>),
     Session(u64, ToAgent),
@@ -103,18 +105,20 @@ struct Agent {
     /// What applies again if nobody confirms the new settings.
     trial: Option<(Core, Instant)>,
     broker: Option<mqtt::Broker>,
+    events: mpsc::Sender<Event>,
     sampler: Sampler,
 }
 
 pub async fn run(options: Options) -> Result<()> {
     let (events, mut queue) = mpsc::channel(64);
     listen(&options, events.clone())?;
-    let mut agent = Agent::new(options);
+    let mut agent = Agent::new(options, events);
     agent.refresh();
     agent.write_policy();
-    let certs = agent.options.data.join("certs");
-    let id = agent.identity["device_id"].as_str().unwrap_or("unknown").to_string();
-    agent.broker = mqtt::connect(&agent.core.values, &id, &certs, events)?;
+    // The settings screen must work even if the connection is configured wrongly.
+    if let Err(error) = agent.connect() {
+        eprintln!("[flk] Connecting to the server: {error:#}");
+    }
     notify("READY=1");
 
     let mut tick = tokio::time::interval(TICK);
@@ -205,7 +209,7 @@ fn read_json(path: PathBuf) -> Value {
 }
 
 impl Agent {
-    fn new(options: Options) -> Self {
+    fn new(options: Options, events: mpsc::Sender<Event>) -> Self {
         let values = parse_shell(&std::fs::read_to_string(&options.conf).unwrap_or_default());
         let server = read_json(options.data.join("state/desired-config.json"));
         let overrides = serde_json::from_value(read_json(options.run.join("overrides.json"))).unwrap_or_default();
@@ -233,6 +237,7 @@ impl Agent {
             unlocked: None,
             trial: None,
             broker: None,
+            events,
             sampler: Sampler::default(),
         }
     }
@@ -284,17 +289,17 @@ impl Agent {
                 }
                 self.report();
             }
-            Event::Online(online) => {
-                if let Some(broker) = &mut self.broker {
-                    broker.online = online;
-                }
-                self.report();
+            Event::Online => self.report(),
+            Event::Paired(access, reply) => {
+                let _ = reply.send(self.use_server(access));
             }
             Event::Local(request, reply) => {
                 let answer = match request {
                     Hello::Status | Hello::Session => now(self.state()),
                     Hello::Config(message) => self.configure(&message, Source::Local),
                     Hello::Command(message) => self.command(&message),
+                    Hello::Pair { server, code } => self.pair(server, code),
+                    Hello::Unpair => self.unpair(),
                 };
                 tokio::spawn(async move { reply.send(answer.await) });
                 self.report();
@@ -374,28 +379,109 @@ impl Agent {
             Request::Config { fields, trial } => self.change(&fields, Source::Local, trial),
             Request::Keep(keep) => now(json!({"ok": self.end_trial(keep)})),
             Request::Command(message) => self.command(&message),
+            Request::Pair { server, code } => self.pair(server, code),
+            Request::Unpair => self.unpair(),
         }
+    }
+
+    fn device_id(&self) -> String {
+        self.identity["device_id"].as_str().unwrap_or("unknown").into()
+    }
+
+    fn connect(&mut self) -> Result<()> {
+        if let Some(broker) = self.broker.take() {
+            broker.close();
+        }
+        let certs = self.options.data.join("certs");
+        self.broker = mqtt::connect(&self.core.values, &self.device_id(), &certs, self.events.clone())?;
+        Ok(())
+    }
+
+    fn pair(&self, server: String, code: String) -> Answer {
+        let (id, events) = (self.device_id(), self.events.clone());
+        Box::pin(async move {
+            let result = async {
+                let access = pair::pair(&server, &code, &id).await?;
+                let (reply, done) = oneshot::channel();
+                events.send(Event::Paired(access, reply)).await?;
+                done.await?
+            };
+            match result.await {
+                Ok(()) => json!({"ok": true, "detail": "connected"}),
+                Err(why) => json!({"ok": false, "detail": why.to_string()}),
+            }
+        })
+    }
+
+    fn use_server(&mut self, access: pair::Access) -> Result<()> {
+        let certs = self.options.data.join("certs");
+        replace_secret(&certs.join("ca.crt"), &access.ca)?;
+        replace_secret(&certs.join("mqtt-token.txt"), &access.password)?;
+        self.set_server(&[
+            ("MQTT_HOST", &access.host),
+            ("MQTT_PORT", &access.port.to_string()),
+            ("MQTT_TLS", "true"),
+            ("MQTT_SERVER_NAME", &access.name),
+            ("TENANT_ID", &access.tenant),
+        ])
+    }
+
+    fn unpair(&mut self) -> Answer {
+        let result = self.set_server(&[("MQTT_HOST", ""), ("MQTT_SERVER_NAME", "")]);
+        if result.is_ok() {
+            for name in ["ca.crt", "mqtt-token.txt"] {
+                let _ = std::fs::remove_file(self.options.data.join("certs").join(name));
+            }
+        }
+        now(match result {
+            Ok(()) => json!({"ok": true, "detail": "disconnected"}),
+            Err(why) => json!({"ok": false, "detail": format!("{why:#}")}),
+        })
+    }
+
+    fn set_server(&mut self, values: &[(&str, &str)]) -> Result<()> {
+        self.end_trial(false);
+        let before = self.core.clone();
+        for (key, value) in values {
+            self.core.values.insert((*key).into(), (*value).into());
+        }
+        // What the previous server wanted does not matter to the new one.
+        self.core.server.clear();
+        if let Err(error) = self.store(&before) {
+            self.core = before;
+            return Err(error);
+        }
+        self.connect()
     }
 
     fn unlock(&mut self) -> Answer {
         self.unlocked = Some(Instant::now() + UNLOCK_TIME);
+        let state = self.state();
+        now(json!({"ok": true, "settings": state["settings"], "state": state}))
+    }
+
+    /// The settings in the form in which they can be changed.
+    fn current(&self) -> Value {
         let c = self.core.config();
         let time = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
-        let settings = json!({
-            "player_url": c.url,
+        json!({
+            "engine": c.engine.name(),
+            "player_url": c.url.as_deref().unwrap_or(""),
             "resolution": c.resolution.as_deref().unwrap_or("auto"),
             "rotation": c.rotation,
             "display_power": c.power.name(),
             "schedule": {"dark_start": time(c.schedule.start), "dark_end": time(c.schedule.end), "days": c.schedule.days},
             "display_off_method": c.off_method.name(),
+            "display_ddc": c.ddc,
             "volume": c.volume,
             "muted": c.muted,
             "audio_output": c.audio_output.name(),
+            "local_volume_keys": c.local_volume_keys,
             "osk": c.osk.name(),
             "osk_layout": c.osk_layout.name(),
             "save_passwords": c.save_passwords,
-        });
-        now(json!({"ok": true, "settings": settings, "state": self.state()}))
+            "av1": c.av1.name(),
+        })
     }
 
     /// Returns false if there is nothing to confirm any more.
@@ -422,12 +508,13 @@ impl Agent {
     fn change(&mut self, message: &Map<String, Value>, source: Source, trial: bool) -> Answer {
         self.end_trial(false);
         let before = self.core.clone();
+        let id = message.get("id").cloned();
         let outcome = self.core.apply(message, source);
         if trial {
             self.trial = Some((before, Instant::now() + TRIAL_TIME));
         } else if let Err(error) = self.store(&before) {
             self.core = before;
-            return now(json!({"type": "config", "ok": false, "detail": format!("{error:#}")}));
+            return now(json!({"type": "config", "id": id, "ok": false, "detail": format!("{error:#}")}));
         }
         if !outcome.rejected.is_empty() {
             eprintln!("[flk] Rejected settings: {:?}", outcome.rejected);
@@ -450,6 +537,7 @@ impl Agent {
             };
             json!({
                 "type": "config",
+                "id": id,
                 "ok": outcome.rejected.is_empty() && error.is_none(),
                 "changed": outcome.changed,
                 "rejected": outcome.rejected,
@@ -628,6 +716,8 @@ impl Agent {
             "display_modes": display.as_ref().map(|d| &d.modes),
             "display_resolution": display.as_ref().map(|d| &d.resolution),
             "refresh_hz": display.as_ref().map(|d| d.refresh_hz),
+            "settings": self.current(),
+            "server": self.broker.as_ref().map(|b| json!({"host": b.host(), "online": b.is_online()})),
             "display_error": status.as_ref().and_then(|s| s.error.as_ref()),
         });
         state.extend(more.as_object().cloned().unwrap_or_default());
@@ -637,13 +727,24 @@ impl Agent {
     }
 
     fn report(&mut self) {
-        if self.broker.as_ref().is_some_and(|b| b.online) {
+        if self.broker.as_ref().is_some_and(mqtt::Broker::is_online) {
             let state = self.state();
             if let Some(broker) = &self.broker {
                 broker.publish("state", &state, true);
             }
         }
     }
+}
+
+/// Nobody but root may read it, at no time.
+fn replace_secret(path: &std::path::Path, content: &str) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    }
+    replace_file(path, content)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
 }
 
 fn service_runs() -> bool {
