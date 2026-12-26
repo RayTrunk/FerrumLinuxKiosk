@@ -446,6 +446,27 @@ def test_an_update_of_the_page_does_not_disturb_typing(page, devices):
     assert page.js("return document.querySelector('#name').value") == "Einxg"
 
 
+def test_a_manipulated_device_cannot_change_the_page(page, devices):
+    """Without the checks of the server, so that the page has to defend itself."""
+    evil = "x\"><meta http-equiv=refresh content='0;url=/web/mark.svg'><x-evil>'"
+    code = """const evil = arguments[0], real = devices[0], texts = o => Object.fromEntries(Object.keys(o).map(k => [k, evil]));
+        const state = { ...texts(real.state), online: true, display_modes: [evil], schedule: texts(DEFAULTS.schedule), settings: { ...texts(DEFAULTS), schedule: { ...texts(DEFAULTS.schedule), days: [evil] } } };
+        const found = [], look = name => { shown = ''; draw(); if (document.querySelector('x-evil')) found.push(name); };
+        for (const online of [true, false]) for (const power of ['schedule', evil]) {
+            const d = { ...real, pending: {}, state: { ...state, online, settings: { ...state.settings, display_power: power } } };
+            devices = [d]; view = 'wall'; cur = null; look('wall');
+            view = 'device'; cur = d; for (tab of Object.keys(TABS)) look(tab);
+        }
+        note = evil; pairing = null; for (view of ['add', 'account']) look(view);
+        note = ''; return found"""
+    open_tab(page, devices[0], "page")
+    assert page.js(code, evil) == []
+    time.sleep(1)
+    assert page.js("return location.pathname") == "/", "the page was led away"
+    page.js("location.reload()")
+    page.sees("Seite neu laden")
+
+
 def test_an_outage_is_shown(server, page, devices):
     page.js("location.hash = ''")
     server.stop()

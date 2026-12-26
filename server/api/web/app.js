@@ -99,7 +99,7 @@ async function refresh() {
 /* --- Building blocks --- */
 
 const btn = (k, label, x = '', more = '') => `<button class="btn ${x}" data-do="${k}" ${more}>${label}</button>`;
-const sw = (k, on, label) => `<button class="sw" role="switch" aria-checked="${on}" aria-label="${label}" data-sw="${k}"><span>${on ? t('Ein', 'On') : t('Aus', 'Off')}</span><i></i></button>`;
+const sw = (k, on, label) => `<button class="sw" role="switch" aria-checked="${on === true}" aria-label="${label}" data-sw="${k}"><span>${on ? t('Ein', 'On') : t('Aus', 'Off')}</span><i></i></button>`;
 const radio = (attribute, now, options) => options.map(([v, l]) => `<button role="radio" aria-checked="${String(now) === String(v)}" ${attribute}="${v}">${l}</button>`).join('');
 const seg = (k, now, label, options, x = '') => `<div class="seg ${x}" role="radiogroup" aria-label="${label}" data-key="${k}">${radio('data-seg', now, options)}</div>`;
 const row = (l, h, c, x = '') => `<div class="row ${x}"><div><div>${l}</div>${h ? `<div class="h">${h}</div>` : ''}</div>${c}</div>`;
@@ -124,7 +124,7 @@ const TABS = {
   page: [t => t('Seite', 'Page'), (d, s) => row(`<label for="url">${t('Adresse', 'Address')}</label>`, '', `<div class="line"><input class="field" id="url" inputmode="url" value="${esc(typed.url ?? s.player_url)}" placeholder="https://" autocomplete="off" spellcheck="false">${btn('open', t('Öffnen', 'Open'), 'main')}</div>`, 'full')
     + row(t('Seite neu laden', 'Reload the page'), '', btn('reload', t('Neu laden', 'Reload'), '', online(d) ? '' : 'disabled'))
     + row(t('Passwörter speichern', 'Save passwords'), t('Wer die Festplatte ausbaut, kann sie lesen. An öffentlichen Orten besser ausschalten.', 'Whoever removes the disk can read them. Better switched off in public places.'), sw('save_passwords', s.save_passwords, t('Passwörter speichern', 'Save passwords')))
-    + row(t('Cookie-Banner', 'Cookie banners'), COOKIES[s.cookie_banner](), seg('cookie_banner', s.cookie_banner, t('Cookie-Banner', 'Cookie banners'), cookieChoices()), 'stack')],
+    + row(t('Cookie-Banner', 'Cookie banners'), COOKIES[s.cookie_banner]?.(), seg('cookie_banner', s.cookie_banner, t('Cookie-Banner', 'Cookie banners'), cookieChoices()), 'stack')],
   display: [t => t('Bildschirm', 'Display'), (d, s) => {
     const modes = d.state?.display_modes ?? [], all = s.resolution === 'auto' || modes.includes(s.resolution) ? modes : [s.resolution, ...modes];
     const now = s.resolution === 'auto' && d.state?.display_resolution ? ` (${mode(`${d.state.display_resolution}@${d.state.refresh_hz}`)})` : '';
@@ -186,7 +186,7 @@ const VIEWS = {
     const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname), minutes = Math.ceil((pairing?.seconds ?? 0) / 60);
     return top_('add') + `<main id="main" class="slim"><h1>${t('Gerät hinzufügen', 'Add device')}</h1><p class="sub">${t('Am Gerät die Einstellungen öffnen: Strg+Alt+S drücken oder die Ecke oben links 5 Sekunden halten. Dann unter „Gerät“ auf „Mit Server verbinden“ gehen und beides eintippen.', 'Open the settings on the device: press Ctrl+Alt+S or hold the top left corner for 5 seconds. Then choose “Connect to a server” under “Device” and type both.')}</p>
       <ol class="steps"><li><span class="sub">${t('Serveradresse', 'Server address')}</span><span class="big mono">${esc(location.host)}</span>${here ? `<p class="notice">${t('Diese Adresse gilt nur auf diesem Computer. Öffne die Verwaltung über die Adresse, unter der andere Geräte den Server erreichen.', 'This address only works on this computer. Open this website with the address that other devices use for the server.')}</p>` : ''}</li>
-      <li>${pairing?.code ? `<span class="sub">${t(`Code, gilt noch ${minutes} ${minutes === 1 ? 'Minute' : 'Minuten'} und für ein Gerät`, `Code, valid for ${minutes} more ${minutes === 1 ? 'minute' : 'minutes'} and one device`)}</span><div class="code">${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}</div>` : `<span class="sub">Code</span><span class="big">${pairing ? t('Der Code ist nicht mehr gültig.', 'The code is not valid any more.') : note || t('Wird erzeugt.', 'Being created.')}</span>`}</li></ol>
+      <li>${pairing?.code ? `<span class="sub">${t(`Code, gilt noch ${minutes} ${minutes === 1 ? 'Minute' : 'Minuten'} und für ein Gerät`, `Code, valid for ${minutes} more ${minutes === 1 ? 'minute' : 'minutes'} and one device`)}</span><div class="code">${pairing.code.slice(0, 3)} ${pairing.code.slice(3)}</div>` : `<span class="sub">Code</span><span class="big">${pairing ? t('Der Code ist nicht mehr gültig.', 'The code is not valid any more.') : esc(note) || t('Wird erzeugt.', 'Being created.')}</span>`}</li></ol>
       <p class="gap" role="status">${pairing?.code ? t('Wartet auf das Gerät. Es erscheint hier von selbst.', 'Waiting for the device. It appears here by itself.') : ''}</p><p class="gap">${btn('code', t('Neuen Code erzeugen', 'Create a new code'))}</p></main>`;
   },
   account: () => top_('account') + `<main id="main" class="slim"><h1>${t('Konto', 'Account')}</h1><p class="toast" role="status">${esc(note)}</p>

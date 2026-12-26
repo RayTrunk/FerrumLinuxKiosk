@@ -18,7 +18,7 @@ import paho.mqtt.client as mqtt
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from broker import ADMIN, SERVER_NAME, TENANT, Broker, hash_password
 from pairing import Pairing, Refused
@@ -168,6 +168,17 @@ def read_screenshot(data: Any) -> bytes | None:
     return picture if picture.startswith(b"\xff\xd8\xff") else None
 
 
+def valid_settings(data: Any) -> dict[str, Any]:
+    """What a device says about its settings, without everything that cannot be a setting."""
+    settings: dict[str, Any] = {}
+    for key, value in data.items() if isinstance(data, dict) else ():
+        try:
+            settings |= DeviceConfig.model_validate({key: value}).model_dump(exclude_none=True)
+        except ValidationError:
+            continue
+    return settings
+
+
 def forget(tenant: str, device_id: str) -> None:
     with state_lock:
         state_store.get(tenant, {}).pop(device_id, None)
@@ -194,6 +205,8 @@ def store_message(topic: str, raw: bytes) -> None:
     if len(raw) - (len(image) if isinstance(image, str) else 0) > MAX_MESSAGE:
         return
     picture = read_screenshot(image)
+    if kind == "state" and "settings" in payload:
+        payload["settings"] = valid_settings(payload["settings"])
     if kind == "cmd/ack" and payload.get("type") == "config" and tenant == TENANT:
         message_id = payload.get("id")
         store.confirm(device_id, message_id if isinstance(message_id, str) else None)

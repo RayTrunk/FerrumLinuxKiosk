@@ -275,6 +275,23 @@ def test_the_last_state_stays_known_when_a_device_goes_offline(device):
     assert (entry["state"], entry["offline_since"]) == ({"online": True}, None)
 
 
+def test_only_valid_settings_of_a_device_are_passed_on(device):
+    def reported(settings):
+        api.store_message("flk/default/FLK-A1B2C3/state", json.dumps({"online": True, "ip": "10.0.0.5", "settings": settings}).encode())
+        return device.get("/api/v1/devices").json()[0]["state"]
+
+    good = {
+        "player_url": "", "resolution": "auto", "rotation": 90, "volume": 40, "muted": True, "save_passwords": False,
+        "schedule": {"dark_start": "22:00", "dark_end": "06:00", "days": []},
+    }  # fmt: skip
+    assert reported(good) == {"online": True, "ip": "10.0.0.5", "settings": good}
+    evil = "x\"><meta http-equiv=refresh content='0;url=https://attacker.example/'>"
+    bad = {key: evil for key in api.DeviceConfig.model_fields} | {"schedule": {"dark_start": evil}, evil: True, "volume": None}
+    assert reported(bad)["settings"] == {}
+    assert reported({**bad, "volume": 7})["settings"] == {"volume": 7}
+    assert reported(evil)["settings"] == {}
+
+
 def test_an_offline_device_gets_everything_it_missed(device, mqtt):
     push = lambda **fields: device.put(f"{DEVICE}/config", json=fields).json()["id"]
     first = push(volume=20)
