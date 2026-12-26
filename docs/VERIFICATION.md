@@ -18,7 +18,11 @@
 - [ ] Hardware decoding is active (low CPU load with 1080p video)
 - [ ] HDMI audio works (if used): `flk ctl unmute`, `flk ctl set_volume 60`
 - [ ] A TV that is switched on later stays silent while the kiosk is muted
-- [ ] Switching to `MODE="wayland-osk"` starts Weston, and the keyboard opens on text focus
+- [ ] On a real touchscreen, the keyboard opens for a text field, types `Grüße ÄÖß€`, and stays clear of the field
+- [ ] The keyboard also works in a login dialog and in an embedded page
+- [ ] Touches hit the right place with every rotation
+- [ ] Holding the top left corner for 5 seconds opens the settings screen, which asks for the PIN
+- [ ] A new device can be set up completely on the settings screen, without a server
 - [ ] With the network cable unplugged, the local **FLK fallback screen** appears (or the player keeps running offline)
 
 ## Display and sound control

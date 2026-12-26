@@ -15,7 +15,8 @@ Minimal **x86 digital signage kiosk OS** that survives power loss. It is based o
 | **Watchdogs** | Hardware watchdog (`RuntimeWatchdogSec=30s`) + `systemd` auto-restart + `flk agent` reports to systemd |
 | **Updates & reboot** | `unattended-upgrades` (security only) at `03:00` (+ up to 25 min jitter, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`), safe with the read-only root + optional daily reboot |
 | **Sound and display** | Volume, mute, output, resolution, rotation and dark hours change without restarting the browser |
-| **Local control** | `flk ctl` for root on the device |
+| **On-screen keyboard** | German and English, appears for text fields when there is a touchscreen, above every page |
+| **Local control** | Settings screen with a PIN, and `flk ctl` for root on the device |
 | **Remote management** | Multi-tenant MQTT over TLS (`flk/<tenant>/<device_id>/...`) + FastAPI REST bridge |
 | **Emergency reset** | A USB stick with `flk-reclaim.flag` clears pairing and certificates without a reinstall |
 
@@ -121,6 +122,16 @@ sudo flk-root-exec apt-get install <package>
 sudo reboot
 ```
 
+## Settings screen
+
+Press Ctrl+Alt+S, or hold the top left corner of a touchscreen for 5 seconds. A device without a page opens it without a PIN and asks for a new one, so it can be set up without a server. Once a page is running, a PIN is required:
+
+```bash
+sudo flk ctl set_pin 0815
+```
+
+After 5 wrong PINs it is locked for 5 minutes. The USB emergency reset also deletes the PIN. A new resolution or rotation returns to the old one after 15 seconds unless it is confirmed.
+
 ## Control on the device
 
 ```bash
@@ -136,8 +147,8 @@ sudo flk ctl identify 30    # shows device ID and IP address over the page
 ## MQTT topics
 
 - `flk/<tenant>/<device_id>/state` *(retained, LWT)*: status, IP, MAC, temperature, CPU/RAM, read-only state, display and its modes, sound, page and browser, last update
-- `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `save_passwords`, `av1`, `engine`, and `mode` for Cog
-- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `update_now`, `logs`, `ping`, `reboot`
+- `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `osk` (`auto`/`on`/`off`), `osk_layout` (`de`/`en`), `save_passwords`, `av1`, `engine`, and `mode` for Cog
+- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `update_now`, `logs`, `ping`, `reboot`
 - `flk/<tenant>/<device_id>/cmd/ack`: acknowledgement and result
 
 Notes:
@@ -156,4 +167,4 @@ Copyright (C) 2026 RayTrunk
 
 FLK, including the management server, is free software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). It comes without any warranty. If you run a modified version of the server for others over a network, you have to offer them its source code.
 
-Debian and the packages installed with FLK keep their own licenses.
+Debian and the packages installed with FLK keep their own licenses. The font B612 in `app/assets` is licensed under the SIL Open Font License, see `app/assets/B612-LICENSE.txt`.

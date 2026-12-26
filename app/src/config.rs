@@ -25,6 +25,8 @@ pub struct Config {
     pub muted: bool,
     pub audio_output: AudioOutput,
     pub local_volume_keys: bool,
+    pub osk: Osk,
+    pub osk_layout: OskLayout,
     pub save_passwords: bool,
     pub av1: Av1,
 }
@@ -56,6 +58,8 @@ choice!(Engine { Chromium = "chromium", Cog = "cog" });
 choice!(Power { On = "on", Off = "off", Schedule = "schedule" });
 choice!(OffMethod { Auto = "auto", Signal = "signal", Cec = "cec", Black = "black" });
 choice!(AudioOutput { Auto = "auto", Hdmi = "hdmi", Analog = "analog" });
+choice!(Osk { Auto = "auto", On = "on", Off = "off" });
+choice!(OskLayout { De = "de", En = "en" });
 choice!(Av1 { Auto = "auto", On = "on", Off = "off" });
 
 pub fn parse_shell(text: &str) -> HashMap<String, String> {
@@ -133,6 +137,8 @@ impl Config {
             muted: get("MUTED") != "false",
             audio_output: AudioOutput::parse(get("AUDIO_OUTPUT")),
             local_volume_keys: get("LOCAL_VOLUME_KEYS") == "true",
+            osk: Osk::parse(get("OSK")),
+            osk_layout: OskLayout::parse(get("OSK_LAYOUT")),
             save_passwords: get("SAVE_PASSWORDS") != "false",
             av1: Av1::parse(get("AV1")),
         }

@@ -8,7 +8,7 @@ use tokio::net::UnixStream;
 pub const USAGE: &str = "Usage: flk ctl status
        flk ctl set <setting>=<value> ...      for example: volume=30 muted=false rotation=90
        flk ctl <command> [value]              for example: set_volume 30, volume_up 10, mute, unmute,
-         display_on, display_off, reload, restart_browser, identify 30, update_now, logs, ping, reboot";
+         display_on, display_off, reload, restart_browser, identify 30, set_pin 0815, update_now, logs, ping, reboot";
 
 fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or(json!(text))
@@ -33,9 +33,12 @@ pub fn request(args: &[String]) -> Result<Hello> {
                 "volume_up" | "volume_down" => "step",
                 "identify" => "seconds",
                 "update_now" => "scope",
+                "set_pin" => "pin",
                 _ => bail!("{action} takes no value\n{USAGE}"),
             };
-            Hello::Command(json!({"action": action, key: value(text)}))
+            // A PIN may start with zeros.
+            let value = if action == "set_pin" { json!(text) } else { value(text) };
+            Hello::Command(json!({"action": action, key: value}))
         }
         _ => bail!(USAGE),
     })
@@ -67,6 +70,10 @@ mod tests {
     #[test]
     fn reads_the_command_line() {
         assert_eq!(parse("status").unwrap(), json!("status"));
+        assert_eq!(
+            parse("set_pin 0815").unwrap(),
+            json!({"command": {"action": "set_pin", "pin": "0815"}})
+        );
         assert_eq!(parse("mute").unwrap(), json!({"command": {"action": "mute"}}));
         assert_eq!(
             parse("set_volume 30").unwrap(),

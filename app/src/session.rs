@@ -1,9 +1,13 @@
 //! Runs Chromium and keeps either the configured page or the status screen in front.
 use crate::cdp::{Cdp, Event};
 use crate::codecs::HIDE_AV1;
+use crate::config::OskLayout;
 use crate::net::Link;
+use crate::osk::{Action, Command as Board, Field, Key, Kind};
 use crate::page::{judge, Page, State, Verdict};
+use crate::panel;
 use crate::status::{self, Lang, View};
+use crate::wire::Request;
 use anyhow::{ensure, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use serde_json::{json, Value};
@@ -23,6 +27,15 @@ const BLACK_PAGE: &str = "<!DOCTYPE html><style>html{background:#000}</style>";
 const NO_CONTEXT_MENU: &str = "addEventListener('contextmenu', e => e.preventDefault(), true)";
 /// Shows the device over the page. The page can neither read nor change it.
 const IDENTIFY: &str = include_str!("identify.js");
+/// Reports text fields and the held corner, from a world that the page cannot reach.
+const FOCUS: &str = include_str!("focus.js");
+const WORLD: &str = "flk";
+/// Moving to the next field must not make the keyboard flicker.
+const HIDE_DELAY: Duration = Duration::from_millis(200);
+/// A visitor who leaves does not put the keyboard away.
+const BOARD_IDLE: Duration = Duration::from_secs(60);
+/// The page gets the focus back when the settings close. Nobody has touched a field then.
+const FOCUS_RETURN: Duration = Duration::from_secs(1);
 const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(5 * 60);
 const PING_INTERVAL: Duration = Duration::from_secs(30);
@@ -38,12 +51,17 @@ pub struct Options {
     pub browser: String,
     pub extra_args: Vec<String>,
     pub links: fn() -> Vec<Link>,
+    /// Questions of the settings screen, answered by the agent.
+    pub agent: mpsc::Sender<(Request, oneshot::Sender<Value>)>,
+    pub keyboard: Box<dyn Fn(Board) + Send>,
+    /// `None` when no keyboard may appear.
+    pub layout: Option<OskLayout>,
 }
 
 /// Requests to the running session.
 pub enum Control {
     State(oneshot::Sender<State>),
-    /// Evaluates a script in the current page.
+    /// Evaluates a script in the window in front.
     Evaluate(String, oneshot::Sender<Value>),
     Url(Option<String>),
     /// Restarts the browser if this is new.
@@ -51,6 +69,9 @@ pub enum Control {
     /// Loads the page again, or tries it at once if it is not on screen. False without a page.
     Reload(oneshot::Sender<bool>),
     RestartBrowser,
+    OpenSettings,
+    Keyboard(Option<OskLayout>),
+    Key(Key),
     /// Shows the device ID and the addresses over the page for some seconds.
     Identify(u64),
     /// Closes the browser and ends the session.
@@ -60,6 +81,21 @@ pub enum Control {
 enum End {
     Restart(&'static str),
     Quit,
+}
+
+/// The settings screen, a second window in front of the page.
+#[derive(Default)]
+struct Panel {
+    target: String,
+    session: String,
+}
+
+/// The selected text field.
+struct Focus {
+    /// Where it is: the session of its frame and the world of `FOCUS` in it.
+    session: String,
+    context: Value,
+    action: Action,
 }
 
 struct Session<'a> {
@@ -81,6 +117,11 @@ struct Session<'a> {
     dialog_open: bool,
     ping_answered: Arc<AtomicBool>,
     pings_missed: u32,
+    panel: Option<Panel>,
+    focus: Option<Focus>,
+    board_shown: bool,
+    hide_at: Option<Duration>,
+    ignore_focus_until: Duration,
 }
 
 fn without_fragment(url: &str) -> &str {
@@ -167,6 +208,11 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
         dialog_open: false,
         ping_answered: Arc::new(AtomicBool::new(true)),
         pings_missed: 0,
+        panel: None,
+        focus: None,
+        board_shown: false,
+        hide_at: None,
+        ignore_focus_until: Duration::ZERO,
     };
     session.cdp.send("", "Target.setDiscoverTargets", json!({"discover": true}));
 
@@ -193,6 +239,9 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
                 }
                 Some(Control::Reload(reply)) => { let _ = reply.send(session.reload()); None }
                 Some(Control::RestartBrowser) => Some(End::Restart("requested")),
+                Some(Control::OpenSettings) => { session.open_panel(); None }
+                Some(Control::Keyboard(layout)) => { session.allow_keyboard(layout); None }
+                Some(Control::Key(key)) => { session.key(key); None }
                 Some(Control::Identify(seconds)) => { session.identify(seconds); None }
                 Some(Control::Quit) | None => Some(End::Quit),
             },
@@ -206,6 +255,7 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
             break end;
         }
     };
+    session.hide_board();
     // A regular exit writes cookies and logins to disk.
     session.cdp.send("", "Browser.close", json!({}));
     if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
@@ -262,7 +312,18 @@ impl Session<'_> {
                 }
             }
             "Page.javascriptDialogClosed" => self.dialog_open = false,
+            // Chromium forgets bindings when a page starts in a new process.
+            "Runtime.executionContextCreated" if self.is_panel(&event.session) && p["context"]["auxData"]["isDefault"] == true => {
+                self.cdp.send(&event.session, "Runtime.addBinding", json!({"name": "flkAgent"}));
+            }
+            "Runtime.executionContextCreated" if p["context"]["name"] == WORLD => {
+                let binding = json!({"name": "flkFocus", "executionContextName": WORLD});
+                self.cdp.send(&event.session, "Runtime.addBinding", binding);
+            }
+            "Runtime.bindingCalled" => self.called(&event.session, p),
             "Inspector.targetCrashed" if from_main => return self.crashed(),
+            "Inspector.targetCrashed" if self.is_panel(&event.session) => self.close_panel(),
+            "Target.targetDestroyed" if self.panel.as_ref().is_some_and(|w| p["targetId"] == *w.target) => self.panel_gone(),
             "Target.targetDestroyed" | "Target.detachedFromTarget" if self.is_main_frame(&p["targetId"]) => {
                 return Some(End::Restart("its window was closed"));
             }
@@ -283,7 +344,16 @@ impl Session<'_> {
         if info["type"] != "page" || url.starts_with("chrome") {
             return;
         }
-        if self.main.is_none() && url == "about:blank" {
+        if self.panel.as_ref().is_some_and(|w| w.target.is_empty()) && info["openerId"].is_null() && self.main.is_some() {
+            // Only this window has no opener.
+            let target = target.as_str().unwrap_or("").to_string();
+            self.cdp
+                .send("", "Target.attachToTarget", json!({"targetId": target, "flatten": true}));
+            self.panel = Some(Panel {
+                target,
+                session: String::new(),
+            });
+        } else if self.main.is_none() && url == "about:blank" {
             self.main = Some((String::new(), target.as_str().unwrap_or("").into()));
             self.cdp
                 .send("", "Target.attachToTarget", json!({"targetId": target, "flatten": true}));
@@ -300,11 +370,24 @@ impl Session<'_> {
             let (cdp, id) = (self.cdp.clone(), session.clone());
             tokio::spawn(async move {
                 let _ = cdp.call(&id, "Page.enable", json!({})).await;
+                // Text fields report nothing in a window without the focus.
+                cdp.send(&id, "Page.bringToFront", json!({}));
                 cdp.send(&id, "Page.navigate", json!({"url": STATUS_URL}));
             });
         } else {
             send("Page.enable", json!({}));
         }
+        let panel = self.panel.as_mut().filter(|w| info["targetId"] == *w.target);
+        let is_panel = panel.map(|w| w.session.clone_from(&session)).is_some();
+        // Without this the calls of the bindings are not reported.
+        send("Runtime.enable", json!({}));
+        if is_panel {
+            send("Runtime.addBinding", json!({"name": "flkAgent"}));
+        }
+        send(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"source": FOCUS, "worldName": WORLD, "runImmediately": true}),
+        );
         send("Inspector.enable", json!({}));
         send(
             "Page.addScriptToEvaluateOnNewDocument",
@@ -325,6 +408,9 @@ impl Session<'_> {
         );
         send("Target.setAutoAttach", auto_attach());
         send("Runtime.runIfWaitingForDebugger", json!({}));
+        if is_panel {
+            send("Page.navigate", json!({"url": STATUS_URL}));
+        }
         if is_main {
             self.main = self.main.take().map(|(_, target)| (session, target));
         }
@@ -349,7 +435,9 @@ impl Session<'_> {
             );
         };
         if url.starts_with(STATUS_URL) {
-            fulfill(200, &status::document(&self.view()));
+            let panel = self.is_panel(session);
+            let settings = || panel::document(self.options.lang, &self.options.device_id, &self.links);
+            fulfill(200, &if panel { settings() } else { status::document(&self.view()) });
             return;
         }
         let error = p["responseErrorReason"].as_str();
@@ -385,6 +473,9 @@ impl Session<'_> {
 
     fn navigated(&mut self, frame: &Value) {
         let url = frame["url"].as_str().unwrap_or("");
+        if self.focus.as_ref().is_some_and(|f| f.session == self.main_session()) {
+            self.unfocus();
+        }
         self.status_shown = url.starts_with(STATUS_URL);
         self.status_body.clear();
         if self.status_shown && self.page.state == State::Ok {
@@ -469,7 +560,184 @@ impl Session<'_> {
         }
     }
 
+    fn is_panel(&self, session: &str) -> bool {
+        self.panel.as_ref().is_some_and(|w| !session.is_empty() && w.session == session)
+    }
+
+    /// The session of the window in front.
+    fn front(&self) -> &str {
+        match &self.panel {
+            Some(panel) if !panel.session.is_empty() => &panel.session,
+            _ => self.main_session(),
+        }
+    }
+
+    fn open_panel(&mut self) {
+        if self.panel.is_none() && !self.main_session().is_empty() {
+            self.panel = Some(Panel::default());
+            self.focus = None;
+            self.hide_board();
+            self.cdp.send("", "Target.createTarget", json!({"url": "about:blank"}));
+        }
+    }
+
+    fn close_panel(&mut self) {
+        if let Some(panel) = self.panel.as_ref().filter(|w| !w.target.is_empty()) {
+            self.cdp.send("", "Target.closeTarget", json!({"targetId": panel.target}));
+        }
+    }
+
+    fn panel_gone(&mut self) {
+        self.panel = None;
+        self.focus = None;
+        self.ignore_focus_until = self.now() + FOCUS_RETURN;
+        self.hide_board();
+        // Also when it crashed, the agent must not leave the settings unlocked.
+        let _ = self.options.agent.try_send((Request::Close, oneshot::channel().0));
+        self.cdp.send(self.main_session(), "Page.bringToFront", json!({}));
+    }
+
+    /// A script of flk has something to say.
+    fn called(&mut self, session: &str, p: &Value) {
+        let message: Value = serde_json::from_str(p["payload"].as_str().unwrap_or("")).unwrap_or_default();
+        match p["name"].as_str() {
+            Some("flkAgent") if self.is_panel(session) => self.ask_agent(message),
+            Some("flkFocus") if message["corner"] == true => self.open_panel(),
+            Some("flkFocus") => self.focused(session, &p["executionContextId"], &message["focus"]),
+            _ => {}
+        }
+    }
+
+    fn ask_agent(&mut self, message: Value) {
+        let Ok(request) = serde_json::from_value::<Request>(message["request"].clone()) else {
+            return;
+        };
+        if request == Request::Close {
+            return self.close_panel();
+        }
+        let (reply, answer) = oneshot::channel();
+        let asked = self.options.agent.try_send((request, reply)).is_ok();
+        let (cdp, session, id) = (self.cdp.clone(), self.front().to_string(), message["id"].clone());
+        tokio::spawn(async move {
+            let answer = if asked { answer.await.unwrap_or_default() } else { Value::Null };
+            let script = format!("flk.answer({id}, {answer})");
+            cdp.send(&session, "Runtime.evaluate", json!({"expression": script}));
+        });
+    }
+
+    fn focused(&mut self, session: &str, context: &Value, field: &Value) {
+        // The page behind the settings screen has to wait.
+        if self.panel.is_some() && !self.is_panel(session) {
+            return;
+        }
+        let kind = match field["kind"].as_str() {
+            Some("text") => Kind::Text,
+            Some("email") => Kind::Email,
+            Some("url") => Kind::Url,
+            Some("number") => Kind::Number,
+            Some("tel") => Kind::Phone,
+            _ => {
+                // Another frame may already have the focus.
+                if self.focus.as_ref().is_some_and(|f| f.session == session && f.context == *context) {
+                    self.unfocus();
+                }
+                return;
+            }
+        };
+        let action = match field["action"].as_str() {
+            Some("next") => Action::Next,
+            Some("open") => Action::Open,
+            Some("search") => Action::Search,
+            Some("newline") => Action::Newline,
+            _ => Action::Ok,
+        };
+        self.focus = Some(Focus {
+            session: session.into(),
+            context: context.clone(),
+            action,
+        });
+        if self.now() < self.ignore_focus_until {
+            return;
+        }
+        self.hide_at = Some(self.now() + BOARD_IDLE);
+        if let Some(layout) = self.options.layout {
+            let size = |key: &str, default| field[key].as_u64().filter(|v| (200..20_000).contains(v)).unwrap_or(default) as u32;
+            self.board_shown = true;
+            (self.options.keyboard)(Board::Show(Field {
+                kind,
+                action,
+                layout,
+                lang: self.options.lang,
+                screen: (size("width", 1920), size("height", 1080)),
+                above: field["y"].as_f64().is_some_and(|y| y > 0.5),
+            }));
+        }
+    }
+
+    fn unfocus(&mut self) {
+        self.focus = None;
+        self.hide_at = Some(self.now() + HIDE_DELAY);
+    }
+
+    fn hide_board(&mut self) {
+        self.hide_at = None;
+        if std::mem::take(&mut self.board_shown) {
+            (self.options.keyboard)(Board::Hide);
+        }
+    }
+
+    fn allow_keyboard(&mut self, layout: Option<OskLayout>) {
+        self.options.layout = layout;
+        if layout.is_none() {
+            self.hide_board();
+        }
+    }
+
+    /// Passes a key of the on-screen keyboard to the selected field.
+    fn key(&mut self, key: Key) {
+        self.hide_at = Some(self.now() + BOARD_IDLE);
+        let press = |name: &str, code: u32, text: &str| {
+            let mut event =
+                json!({"type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": name, "windowsVirtualKeyCode": code});
+            if code < 32 {
+                event["code"] = name.into();
+            }
+            if !text.is_empty() {
+                event["text"] = text.into();
+            }
+            self.cdp.send(self.front(), "Input.dispatchKeyEvent", event.clone());
+            event["type"] = "keyUp".into();
+            self.cdp.send(self.front(), "Input.dispatchKeyEvent", event);
+        };
+        match key {
+            Key::Text(text) => {
+                for c in text.chars() {
+                    let code = c.to_ascii_uppercase();
+                    let code = if code.is_ascii_alphanumeric() || code == ' ' {
+                        code as u32
+                    } else {
+                        0
+                    };
+                    press(&c.to_string(), code, &c.to_string());
+                }
+            }
+            Key::Backspace => press("Backspace", 8, ""),
+            Key::Hide => self.hide_board(),
+            Key::Action => match &self.focus {
+                Some(focus) if focus.action == Action::Next => {
+                    let script = json!({"expression": "flkNext()", "contextId": focus.context});
+                    self.cdp.send(&focus.session, "Runtime.evaluate", script);
+                }
+                Some(_) => press("Enter", 13, "\r"),
+                None => {}
+            },
+        }
+    }
+
     fn tick(&mut self) {
+        if self.hide_at.is_some_and(|at| at <= self.now()) {
+            self.hide_board();
+        }
         if !self.status_shown && self.page.state != State::Ok {
             return; // The status screen is still loading and opening the page now would cancel it.
         }
@@ -517,7 +785,7 @@ impl Session<'_> {
     }
 
     fn evaluate(&self, script: String, reply: oneshot::Sender<Value>) {
-        let (cdp, session) = (self.cdp.clone(), self.main_session().to_string());
+        let (cdp, session) = (self.cdp.clone(), self.front().to_string());
         tokio::spawn(async move {
             let params = json!({"expression": script, "awaitPromise": true, "returnByValue": true, "userGesture": true});
             let answer = cdp.call(&session, "Runtime.evaluate", params).await.unwrap_or_default();

@@ -78,11 +78,15 @@ async fn apply(settings: &Settings) -> Report {
     }
     let inputs = json("swaymsg", &["-t", "get_inputs", "-r"]).await.unwrap_or_default();
     report.touch = inputs.as_array().is_some_and(|all| all.iter().any(|i| i["type"] == "touch"));
+    // Without this the touches do not turn with the picture.
+    if let Some(name) = outputs::first_display(&current).filter(|_| report.touch) {
+        output("swaymsg", &[&format!("input type:touch map_to_output {name}")]).await;
+    }
     report
 }
 
-/// Volume keys are bound in sway.conf to `nop flk <action>`. `wake` fires when a display comes or goes.
-async fn listen(keys: mpsc::Sender<String>, wake: mpsc::Sender<()>) {
+/// The keys for volume and settings are bound in sway.conf to `nop flk <action>`. `wake` fires when a display comes or goes.
+async fn listen(keys: impl Fn(&str), wake: mpsc::Sender<()>) {
     loop {
         let child = Command::new("swaymsg")
             .args(["-m", "-r", "-t", "subscribe", r#"["binding","output"]"#])
@@ -95,8 +99,7 @@ async fn listen(keys: mpsc::Sender<String>, wake: mpsc::Sender<()>) {
             let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some((_, action)) = line.split_once("\"nop flk ") {
-                    let action = action.split('"').next().unwrap_or("");
-                    let _ = keys.try_send(action.into());
+                    keys(action.split('"').next().unwrap_or(""));
                 } else if line.contains("\"change\"") {
                     let _ = wake.try_send(());
                 }
@@ -106,7 +109,7 @@ async fn listen(keys: mpsc::Sender<String>, wake: mpsc::Sender<()>) {
     }
 }
 
-pub async fn keep(mut settings: watch::Receiver<(u64, Settings)>, reports: watch::Sender<Report>, keys: mpsc::Sender<String>) {
+pub async fn keep(mut settings: watch::Receiver<(u64, Settings)>, reports: watch::Sender<Report>, keys: impl Fn(&str) + Send + 'static) {
     let (wake, mut woken) = mpsc::channel(1);
     tokio::spawn(listen(keys, wake));
     loop {

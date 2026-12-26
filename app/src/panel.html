@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="/*LANG*/">
+<head>
+<meta charset="utf-8">
+<title>FLK</title>
+<style>
+@font-face { font-family: B612; src: local("B612"), local("B612 Regular"); }
+@font-face { font-family: B612; font-weight: 700; src: local("B612 Bold"); }
+@font-face { font-family: "B612 Mono"; src: local("B612 Mono"), local("B612 Mono Regular"); }
+@font-face { font-family: "B612 Mono"; font-weight: 700; src: local("B612 Mono Bold"); }
+:root {
+  --ground: #0B0F14;   /* boot logo background */
+  --plate: #151C25;
+  --plate-2: #202A36;
+  --edge: #5F7086;     /* 3:1 on ground and plate */
+  --steel: #A9B7C9;
+  --bright: #F8FAFC;
+  --spark: #38BDF8;    /* boot logo accent */
+  --warn: #FFC457;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; border-radius: 0; }
+html, body { height: 100%; background: var(--ground); color: var(--bright); font: 24px/1.4 B612, sans-serif; overflow: hidden; }
+button, input, select { font: inherit; color: inherit; border-radius: 0; }
+body { user-select: none; }
+input { user-select: text; }
+button { cursor: pointer; background: none; border: 0; padding: 4px 0 0; }
+button:disabled { cursor: not-allowed; color: var(--steel); }
+:focus-visible { outline: 4px solid var(--spark); outline-offset: 3px; }
+.mono { font-family: "B612 Mono", monospace; }
+
+#stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; background: var(--ground); overflow: hidden; }
+
+/* Settings */
+.settings { position: absolute; inset: 0; display: grid; grid-template: 112px 1fr / 440px 1fr; }
+.top { grid-column: 1 / -1; display: flex; align-items: center; gap: 28px; padding: 0 40px 0 48px; background: var(--plate); border-bottom: 2px solid var(--plate-2); }
+.top h1 { font-size: 36px; }
+.top .id { color: var(--steel); flex: 1; }
+.act { min-height: 68px; padding: 4px 32px 0; background: var(--plate-2); border: 2px solid var(--edge); }
+.act:hover { background: #2C3949; }
+.act:active { background: #3A4A5E; }
+.act.main { background: var(--spark); border-color: var(--spark); color: #06121B; font-weight: 700; }
+.act.main:hover { background: #7DD3FC; }
+.act.main:active { background: #BAE6FD; }
+.nav { background: var(--plate); padding: 20px 0; }
+.nav button { display: block; width: 100%; min-height: 80px; padding: 4px 48px 0; text-align: left; font-size: 28px; color: var(--steel); }
+.nav button:hover { color: var(--bright); background: var(--plate-2); }
+.nav button[aria-current=true] { color: var(--bright); background: var(--ground); font-weight: 700; }
+.pane { padding: 48px 72px; overflow: auto; }
+.pane h2 { font-size: 40px; margin-bottom: 24px; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 8px 40px; align-items: center; min-height: 100px; padding: 18px 0; border-bottom: 2px solid var(--plate-2); max-width: 1240px; }
+.row .l { font-size: 28px; }
+.row .h { color: var(--steel); font-size: 21px; margin-top: 4px; max-width: 34em; }
+.row.off .l, .row.off .h { color: var(--steel); }
+.row.full { grid-template-columns: 1fr; }
+.field { height: 72px; padding: 0 20px; background: var(--plate); border: 2px solid var(--edge); font-size: 28px; }
+.field.url { width: 100%; }
+.url-line { display: grid; grid-template-columns: 1fr auto; gap: 16px; }
+.time { width: 190px; }
+.pair { display: flex; gap: 16px; align-items: center; }
+select.field { min-width: 420px; appearance: none; padding-right: 60px; cursor: pointer; background: var(--plate) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='12'%3E%3Cpath d='M1 1l10 10L21 1' fill='none' stroke='%23A9B7C9' stroke-width='3'/%3E%3C/svg%3E") no-repeat right 20px center; }
+.sw { display: flex; align-items: center; gap: 20px; min-height: 64px; font-size: 26px; }
+.sw i { width: 108px; height: 56px; border: 2px solid var(--edge); background: var(--plate); padding: 4px; display: block; }
+.sw i::after { content: ""; display: block; width: 44px; height: 44px; background: var(--steel); transition: transform .15s; }
+.sw[aria-checked=true] i { background: var(--spark); border-color: var(--spark); }
+.sw[aria-checked=true] i::after { background: #06121B; transform: translateX(52px); }
+.sw span { width: 2.4em; text-align: right; }
+.seg { display: flex; border: 2px solid var(--edge); }
+.seg button { min-height: 68px; min-width: 104px; padding: 4px 24px 0; border-left: 2px solid var(--edge); }
+.seg button:first-child { border: 0; }
+.seg button:hover { background: var(--plate-2); }
+.seg button[aria-checked=true] { background: var(--bright); color: var(--ground); font-weight: 700; }
+input[type=range] { appearance: none; width: 520px; height: 64px; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 12px; background: linear-gradient(var(--spark), var(--spark)) 0 / var(--v, 40%) 100% no-repeat var(--edge); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 32px; height: 56px; margin-top: -22px; background: var(--bright); border: 0; }
+input[type=range]:disabled { opacity: .45; cursor: not-allowed; }
+output { width: 4em; text-align: right; font-size: 28px; }
+.tall .settings { grid-template: 112px auto 1fr / 1fr; }
+.tall .nav { display: grid; grid-template-columns: repeat(5, 1fr); padding: 0; }
+.tall .nav button { padding: 4px 0 0; text-align: center; }
+.tall .pane { padding: 40px 48px; }
+.tall .row.stack { grid-template-columns: 1fr; }
+.tall .seg button { flex: 1; }
+.tall input[type=range] { flex: 1; }
+
+/* Dialogs */
+.veil { position: absolute; inset: 0; background: rgba(4, 6, 9, .82); display: grid; place-items: center; }
+.box { background: var(--plate); border: 2px solid var(--edge); padding: 56px; width: 760px; }
+.box h2 { font-size: 36px; line-height: 1.25; }
+.box p { color: var(--steel); margin-top: 12px; }
+.box .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 40px; }
+.box.pin { width: 560px; }
+.dots { display: flex; gap: 14px; height: 64px; margin: 28px 0; align-items: center; }
+.dots i { width: 28px; height: 28px; border: 2px solid var(--edge); }
+.dots i.on { background: var(--bright); border-color: var(--bright); }
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pad button { height: 96px; background: var(--plate-2); font-size: 38px; }
+.pad button:hover { background: #2C3949; }
+.pad button:active { background: var(--spark); color: #06121B; }
+.pad .t { font-size: 22px; }
+.pad .t.main { background: var(--spark); color: #06121B; font-weight: 700; }
+.pad .t.main:hover { background: #7DD3FC; }
+.pad .t.main:disabled { background: var(--plate-2); color: var(--steel); font-weight: 400; }
+.box.pin .act { width: 100%; margin-top: 24px; }
+
+.foot { position: absolute; left: 48px; bottom: 40px; color: var(--steel); font-size: 22px; }
+.value { font-size: 28px; overflow-wrap: anywhere; }
+.alert { color: var(--warn); font-size: 26px; min-height: 1.4em; }
+.box .alert { color: var(--warn); font-size: 22px; min-height: 2.8em; margin: -12px 0 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main id="stage"></main>
+<script>
+'use strict';
+const DEVICE = /*DEVICE*/;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const de = DEVICE.lang === 'de', t = (a, b) => de ? a : b;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const stage = $('#stage');
+
+/* Questions to the agent. Without an answer in time the result is null. */
+const waiting = new Map(); let last = 0;
+const ask = request => new Promise(done => { const id = ++last; waiting.set(id, done); setTimeout(() => flk.answer(id, null), 12000); deliver(JSON.stringify({ id, request })); });
+// The connection to flk may arrive a moment after the page.
+const deliver = message => typeof flkAgent === 'function' ? flkAgent(message) : setTimeout(deliver, 50, message);
+const flk = window.flk = { answer(id, value) { waiting.get(id)?.(value); waiting.delete(id); } };
+
+/* An address that has not been opened yet. */
+let typed = null;
+let S = null, D = null, sect = 'page', message = '', shown = '', used = Date.now();
+const mode = m => { const [s, hz] = m.split('@'); return `${s.replace('x', ' × ')}${hz ? `, ${hz} Hz` : ''}`; };
+
+const sw = (k, on, label) => `<button class="sw" role="switch" aria-checked="${on}" aria-label="${label}" data-sw="${k}"><span>${on ? t('Ein', 'On') : t('Aus', 'Off')}</span><i></i></button>`;
+const seg = (k, label, o) => `<div class="seg" role="radiogroup" aria-label="${label}">${o.map(([v, l]) => `<button role="radio" aria-checked="${String(S[k]) === String(v)}" data-seg="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+const row = (l, h, c, x = '') => `<div class="row ${x}"><div><div class="l">${l}</div>${h ? `<div class="h">${h}</div>` : ''}</div>${c}</div>`;
+const act = (k, l, x = '') => `<button class="act ${x}" data-do="${k}">${l}</button>`;
+
+const PANES = {
+  page: [t('Seite', 'Page'), () => `<div class="row full"><label class="l" for="url">${t('Adresse', 'Address')}</label><div class="url-line"><input class="field url" id="url" type="url" value="${esc(typed ?? S.player_url)}" placeholder="https://" autocomplete="off" spellcheck="false">${act('open', t('Öffnen', 'Open'), 'main')}</div></div>`
+    + row(t('Passwörter speichern', 'Save passwords'), t('Wer die Festplatte ausbaut, kann sie lesen. An öffentlichen Orten besser ausschalten.', 'Whoever removes the disk can read them. Better switched off in public places.'), sw('save_passwords', S.save_passwords, t('Passwörter speichern', 'Save passwords')))
+    + row(t('Seite neu laden', 'Reload the page'), '', act('reload', t('Neu laden', 'Reload')))],
+  sound: [t('Ton', 'Sound'), () => row(t('Ton', 'Sound'), '', sw('sound', !S.muted, t('Ton', 'Sound')))
+    + row(t('Lautstärke', 'Volume'), '', `<div class="pair"><input type="range" min="0" max="100" value="${S.volume}" style="--v:${S.volume}%" aria-label="${t('Lautstärke', 'Volume')}" ${S.muted ? 'disabled' : ''}><output>${S.volume} %</output></div>`, 'stack ' + (S.muted ? 'off' : ''))
+    + row(t('Ausgabe', 'Output'), t('Automatisch nimmt den Bildschirm, wenn er Ton unterstützt.', 'Automatic uses the display if it supports sound.'), seg('audio_output', t('Ausgabe', 'Output'), [['auto', t('Automatisch', 'Automatic')], ['hdmi', t('Bildschirm', 'Display')], ['analog', t('Klinke', 'Headphone jack')]]), 'stack')],
+  display: [t('Bildschirm', 'Display'), () => {
+    const now = D.display_resolution ? ` (${mode(`${D.display_resolution}@${D.refresh_hz}`)})` : '', auto = t('Automatisch', 'Automatic') + (S.resolution === 'auto' ? now : '');
+    const modes = D.display_modes ?? [], all = S.resolution === 'auto' || modes.includes(S.resolution) ? modes : [S.resolution, ...modes];
+    const hint = { auto: t('Signal aus, dazu CEC, falls ein Adapter vorhanden ist.', 'Signal off, and CEC if there is an adapter.'), signal: t('Der Bildschirm geht selbst in Standby.', 'The display goes to standby by itself.'), cec: D.cec_present ? t('Der Fernseher wird aus- und eingeschaltet.', 'The TV is switched off and on.') : t('Kein CEC-Adapter gefunden. Bis einer angeschlossen ist, bleibt der Bildschirm an.', 'No CEC adapter found. The display stays on until there is one.'), black: t('Die Seite läuft weiter, die Hintergrundbeleuchtung bleibt an.', 'The page keeps running, the backlight stays on.') };
+    return row(t('Auflösung', 'Resolution'), t('Angeboten wird, was der Bildschirm kann.', 'The list shows what the display can do.'), `<select class="field" aria-label="${t('Auflösung', 'Resolution')}" data-sel="resolution"><option value="auto">${auto}</option>${all.map(m => `<option value="${esc(m)}" ${m === S.resolution ? 'selected' : ''}>${esc(mode(m))}</option>`).join('')}</select>`, 'stack')
+    + row(t('Rotation', 'Rotation'), '', seg('rotation', 'Rotation', [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']]), 'stack')
+    + row(t('Nachts dunkel', 'Dark at night'), '', sw('dark', S.display_power === 'schedule', t('Nachts dunkel', 'Dark at night')))
+    + (S.display_power !== 'schedule' ? '' : row(t('Zeitspanne', 'Time span'), '', `<div class="pair"><input class="field time" type="time" data-time="dark_start" value="${S.schedule.dark_start}" aria-label="${t('Dunkel ab', 'Dark from')}"><span>${t('bis', 'to')}</span><input class="field time" type="time" data-time="dark_end" value="${S.schedule.dark_end}" aria-label="${t('Dunkel bis', 'Dark until')}"></div>`, 'stack')
+    + row(t('Art', 'Method'), hint[S.display_off_method], seg('display_off_method', t('Art', 'Method'), [['auto', t('Automatisch', 'Automatic')], ['signal', t('Signal aus', 'Signal off')], ['cec', 'CEC'], ['black', t('Schwarz', 'Black')]]), 'stack')); }],
+  keyboard: [t('Tastatur', 'Keyboard'), () => row(t('Bildschirmtastatur', 'On-screen keyboard'), { auto: t('Erscheint nur, wenn ein Touchscreen angeschlossen ist.', 'Appears only if a touchscreen is connected.'), on: t('Erscheint immer, wenn ein Textfeld ausgewählt wird.', 'Appears whenever a text field is selected.'), off: t('Erscheint nie.', 'Never appears.') }[S.osk], seg('osk', t('Bildschirmtastatur', 'On-screen keyboard'), [['auto', t('Automatisch', 'Automatic')], ['on', t('Ein', 'On')], ['off', t('Aus', 'Off')]]), 'stack')
+    + row(t('Belegung', 'Layout'), '', seg('osk_layout', t('Belegung', 'Layout'), [['de', t('Deutsch', 'German')], ['en', t('Englisch', 'English')]]), 'stack')],
+  device: [t('Gerät', 'Device'), () => [[t('Geräte-ID', 'Device ID'), DEVICE.id], ...DEVICE.links, ['FLK', D.app_version], ['Chromium', (D.browser_version ?? '').replace('Chromium ', '')], ['System', t('Basiert auf Debian 13', 'Based on Debian 13')]].map(([a, b]) => row(a, '', `<span class="value">${esc(b)}</span>`)).join('')
+    + row(t('PIN für die Einstellungen', 'PIN for the settings'), D.settings_pin_set ? '' : t('Ohne PIN lassen sich die Einstellungen hier nicht mehr öffnen, sobald eine Seite läuft.', 'Without a PIN the settings cannot be opened here once a page is running.'), act('pin', D.settings_pin_set ? t('PIN ändern', 'Change PIN') : t('PIN festlegen', 'Set PIN')))
+    + row('Updates', t('Installiert werden sie sonst jede Nacht um 3 Uhr.', 'They are otherwise installed every night at 3.'), act('update', t('Jetzt installieren', 'Install now')))
+    + row(t('Gerät neu starten', 'Restart the device'), '', act('reboot', t('Neu starten', 'Restart')))],
+};
+
+function draw() {
+  shown = JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set]);
+  const [title, pane] = PANES[sect], old = $('.pane')?.scrollTop ?? 0;
+  stage.innerHTML = `<section class="settings"><header class="top"><h1>${t('Einstellungen', 'Settings')}</h1><span class="id mono">${esc(DEVICE.id)}</span>${act('done', t('Fertig', 'Done'))}</header>
+  <nav class="nav" aria-label="${t('Bereiche', 'Sections')}">${Object.entries(PANES).map(([k, [l]]) => `<button data-sect="${k}" aria-current="${k === sect}">${l}</button>`).join('')}</nav><div class="pane"><h2>${title}</h2><p class="alert" role="alert">${esc(message)}</p>${pane()}</div><footer class="foot">(C) R. Trunk</footer></section>`;
+  $('.pane').scrollTop = old;
+}
+function again(q) { draw(); $(q)?.focus(); }
+
+function fit() {
+  const tall = innerHeight > innerWidth, s = tall ? Math.min(innerWidth / 1080, innerHeight / 1500) : Math.min(innerWidth / 1920, innerHeight / 1080);
+  document.body.classList.toggle('tall', tall);
+  stage.style.cssText = `width:${innerWidth / s}px;height:${innerHeight / s}px;transform:scale(${s})`;
+}
+
+function veil(html, label, cancel) {
+  $('.veil')?.remove();
+  const v = document.createElement('div'); v.className = 'veil';
+  v.innerHTML = `<div class="box" role="dialog" aria-modal="true" aria-label="${label}">${html}</div>`;
+  stage.append(v); ($('.main:enabled', v) || $('button', v)).focus();
+  v.onkeydown = e => {
+    if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+    if (e.key === 'Tab') { const f = $$('button:enabled', v), i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+  };
+  return v;
+}
+/* Calls `then` with the digits, which returns a message if they are not accepted. */
+function pinPad(title, button, then, cancel, skip = t('Abbrechen', 'Cancel')) {
+  let digits = '', busy = false;
+  const v = veil(`<h2>${title}</h2><div class="dots" role="status">${'<i></i>'.repeat(8)}</div><p class="alert" role="alert"></p><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(x => `<button class="mono" data-n="${x}">${x}</button>`).join('')}<button class="t" data-x="del">${t('Löschen', 'Delete')}</button><button class="mono" data-n="0">0</button><button class="t main" data-x="ok" disabled>${button}</button></div><button class="act" data-x="end">${skip}</button>`, title, cancel);
+  $('.box', v).classList.add('pin');
+  const show = () => { $$('.dots i', v).forEach((d, i) => d.classList.toggle('on', i < digits.length)); $('.dots', v).setAttribute('aria-label', `${digits.length} ${t('Ziffern', 'digits')}`); $('.pad .main', v).disabled = digits.length < 4 || busy; };
+  const add = n => { digits = (digits + n).slice(0, 8); show(); };
+  const go = async k => {
+    if (k === 'end') return cancel();
+    if (k === 'del') digits = digits.slice(0, -1);
+    if (k === 'ok' && digits.length >= 4 && !busy) { busy = true; show(); const wrong = await then(digits); busy = false; digits = ''; if (v.isConnected) $('.alert', v).textContent = wrong ?? ''; }
+    show();
+  };
+  v.onclick = e => { const b = e.target.closest('button'); if (b?.dataset.n) add(b.dataset.n); else if (b) go(b.dataset.x); };
+  v.addEventListener('keydown', e => { if (/^\d$/.test(e.key)) add(e.key); else if (e.key === 'Backspace') go('del'); else if (e.key === 'Enter') { e.preventDefault(); go('ok'); } });
+  $('.pad button', v).focus();
+}
+function question(title, text, yes, then) {
+  const end = () => v.remove(), v = veil(`<h2>${title}</h2><p>${text}</p><div class="acts"><button class="act" data-x="0">${t('Abbrechen', 'Cancel')}</button><button class="act main" data-x="1">${yes}</button></div>`, title, end);
+  v.onclick = e => { const b = e.target.closest('button'); if (b) { end(); if (b.dataset.x === '1') then(); } };
+}
+function newPin(done, skip) {
+  const first = () => pinPad(t('Neue PIN, 4 bis 8 Ziffern', 'New PIN, 4 to 8 digits'), t('Weiter', 'Next'), async a => {
+    pinPad(t('PIN wiederholen', 'Repeat the PIN'), t('Festlegen', 'Set'), async b => {
+      if (a !== b) { first(); $('.veil .alert').textContent = t('Die beiden PINs waren verschieden.', 'The two PINs were different.'); return; }
+      const r = await ask({ command: { action: 'set_pin', pin: a } });
+      if (r?.ok) { $('.veil').remove(); await load(); done(); } else return problem(r);
+    }, first, t('Zurück', 'Back'));
+  }, done, skip);
+  first();
+}
+
+const NAMES = { player_url: t('Diese Adresse ist nicht gültig. Sie muss mit https:// oder http:// beginnen.', 'This address is not valid. It must start with https:// or http://.') };
+function problem(r) {
+  if (!r) return t('FLK antwortet nicht. Bitte noch einmal versuchen.', 'FLK does not answer. Please try again.');
+  const field = Object.keys(r.rejected ?? {})[0];
+  if (field) return NAMES[field] ?? `${field}: ${r.rejected[field]}`;
+  if (/does not offer/.test(r.detail)) return t('Der Bildschirm bietet das nicht an.', 'The display does not offer this.');
+  return r.detail || t('Das hat nicht geklappt.', 'That did not work.');
+}
+async function load() { const r = await ask('state'); if (r?.ok) { S = r.settings; D = r.state; } else if (r?.why === 'closed') close(); return r; }
+async function save(fields, q) {
+  const r = await ask({ config: { fields, trial: false } }); message = r?.ok ? '' : problem(r); await load(); again(q); return !!r?.ok;
+}
+async function attempt(fields, q) {
+  const r = await ask({ config: { fields, trial: true } });
+  if (!r?.ok) { await ask({ keep: false }); message = problem(r); await load(); return again(q); }
+  message = ''; await load(); fit(); draw();
+  let n = 15;
+  const title = t('Diese Anzeige behalten?', 'Keep this display?');
+  const end = async keep => { clearInterval(timer); await ask({ keep }); await load(); fit(); again(q); };
+  const v = veil(`<h2>${title}</h2><p>${t('Ohne Antwort gilt in', 'Without an answer the previous setting returns in')} <span class="mono" id="left">15</span> ${t('Sekunden wieder die vorige Einstellung.', 'seconds.')}</p><div class="acts"><button class="act" data-x="0">${t('Zurücksetzen', 'Reset')}</button><button class="act main" data-x="1">${t('Behalten', 'Keep')}</button></div>`, title, () => end(false));
+  const timer = setInterval(() => { if (!v.isConnected) return clearInterval(timer); n--; if (n < 1) end(false); else $('#left').textContent = n; }, 1000);
+  v.onclick = e => { const b = e.target.closest('button'); if (b) end(b.dataset.x === '1'); };
+}
+function close() { ask('close'); }
+function leave() { if (D && !D.settings_pin_set) newPin(close, t('Ohne PIN schließen', 'Close without a PIN')); else close(); }
+
+stage.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || b.closest('.veil')) return;
+  const d = b.dataset;
+  if (d.sect) { sect = d.sect; message = ''; again(`[data-sect="${sect}"]`); }
+  if (d.sw) {
+    const on = b.getAttribute('aria-checked') !== 'true', q = `[data-sw=${d.sw}]`;
+    save(d.sw === 'sound' ? { muted: !on } : d.sw === 'dark' ? { display_power: on ? 'schedule' : 'on' } : { [d.sw]: on }, q);
+  }
+  if (d.seg && String(S[d.seg]) !== d.v) {
+    const q = `[data-seg=${d.seg}][data-v="${d.v}"]`;
+    if (d.seg === 'rotation') attempt({ rotation: +d.v }, q); else save({ [d.seg]: d.v }, q);
+  }
+  if (d.do === 'done') leave();
+  if (d.do === 'open') {
+    let url = $('#url').value.trim(); if (url && !/^[a-z]+:/i.test(url)) url = 'https://' + url;
+    if (await save({ player_url: url }, '#url')) { typed = null; leave(); }
+  }
+  if (d.do === 'reload') { const r = await ask({ command: { action: 'reload' } }); if (r?.ok) close(); else { message = S.player_url ? problem(r) : t('Es ist keine Seite eingerichtet.', 'No page is configured.'); again('[data-do=reload]'); } }
+  if (d.do === 'pin') newPin(() => { $('.veil')?.remove(); again('[data-do=pin]'); });
+  if (d.do === 'update') question(t('Updates jetzt installieren?', 'Install updates now?'), t('Das dauert einige Minuten. Danach startet das Gerät neu.', 'This takes some minutes. The device restarts afterwards.'), t('Installieren', 'Install'), async () => { const r = await ask({ command: { action: 'update_now' } }); message = r?.ok ? t('Die Updates werden installiert. Das Gerät startet danach von selbst neu.', 'The updates are being installed. The device restarts by itself.') : problem(r); again('[data-do=update]'); });
+  if (d.do === 'reboot') question(t('Gerät neu starten?', 'Restart the device?'), t('Der Bildschirm bleibt etwa eine Minute dunkel.', 'The display stays dark for about a minute.'), t('Neu starten', 'Restart'), async () => { const r = await ask({ command: { action: 'reboot' } }); if (!r?.ok) { message = problem(r); draw(); } });
+});
+stage.addEventListener('input', e => { if (e.target.id === 'url') typed = e.target.value; if (e.target.type === 'range') { const v = e.target.value; e.target.style.setProperty('--v', v + '%'); $('output').textContent = v + ' %'; } });
+stage.addEventListener('change', e => {
+  const d = e.target.dataset;
+  if (e.target.type === 'range') save({ volume: +e.target.value }, 'input[type=range]');
+  if (d.sel) attempt({ resolution: e.target.value }, '[data-sel=resolution]');
+  if (d.time && e.target.value) save({ schedule: { ...S.schedule, [d.time]: e.target.value } }, `[data-time=${d.time}]`);
+});
+stage.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'url') $('[data-do=open]').click(); if (e.key === 'Escape' && !$('.veil')) leave(); });
+for (const type of ['pointerdown', 'keydown', 'input']) addEventListener(type, () => used = Date.now(), true);
+// Chromium also reports a pointer that does not move.
+let place = '';
+addEventListener('pointermove', e => { const now = `${e.screenX} ${e.screenY}`; if (place && place !== now) used = Date.now(); place = now; }, true);
+addEventListener('resize', fit);
+
+async function enter(answer) {
+  if (answer?.ok) { S = answer.settings; D = answer.state; $('.veil')?.remove(); return draw(); }
+  const why = answer?.why, wait = s => t(`Zu viele falsche PINs. Bitte ${Math.ceil(s / 60)} Minuten warten.`, `Too many wrong PINs. Please wait ${Math.ceil(s / 60)} minutes.`);
+  if (why === 'pin') return pinPad(t('PIN eingeben', 'Enter the PIN'), t('Öffnen', 'Open'), async pin => {
+    const r = await ask({ unlock: { pin } });
+    if (r?.ok) return enter(r);
+    return r?.why === 'locked' ? wait(r.seconds) : r?.why === 'wrong' ? t(`Falsche PIN. Noch ${r.left} Versuche.`, `Wrong PIN. ${r.left} attempts left.`) : problem(r);
+  }, close);
+  const text = why === 'no_pin' ? t('Es ist noch keine PIN festgelegt. Das geht über die Verwaltung oder am Gerät mit: flk ctl set_pin', 'No PIN has been set yet. Set it in the management or on the device with: flk ctl set_pin') : problem(null);
+  veil(`<h2>${t('Einstellungen sind gesperrt', 'Settings are locked')}</h2><p>${text}</p><div class="acts"><button class="act main">${t('Schließen', 'Close')}</button></div>`, t('Gesperrt', 'Locked'), close).onclick = e => { if (e.target.closest('button')) close(); };
+}
+setInterval(async () => {
+  if (Date.now() - used > (S ? 120000 : 30000)) return close();
+  if (!S) return;
+  await load();
+  const busy = $('.veil') || document.activeElement?.matches('input, select');
+  if (!busy && shown !== JSON.stringify([S, D.display_modes, D.display_resolution, D.refresh_hz, D.cec_present, D.settings_pin_set])) { const f = document.activeElement?.dataset ?? {}, k = Object.keys(f)[0]; again(k ? `[data-${k}="${f[k]}"]` : 'none'); }
+}, 2000);
+fit(); ask('open').then(enter);
+</script>
+</body>
+</html>

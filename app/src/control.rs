@@ -19,6 +19,7 @@ pub enum Command {
     Logs,
     Ping,
     Reboot,
+    SetPin(String),
 }
 
 impl Command {
@@ -50,6 +51,10 @@ impl Command {
             "logs" => Self::Logs,
             "ping" => Self::Ping,
             "reboot" => Self::Reboot,
+            "set_pin" => {
+                let pin = message["pin"].as_str().filter(|p| crate::pin::is_valid(p));
+                Self::SetPin(pin.ok_or("pin must have 4 to 8 digits")?.into())
+            }
             action => return Err(format!("unknown action: {action}")),
         })
     }
@@ -297,6 +302,8 @@ mod tests {
             json!({"action": "update_now", "scope": "app"}),
             json!({"action": "rm -rf /"}),
             json!({"action": 1}),
+            json!({"action": "set_pin", "pin": 1234}),
+            json!({"action": "set_pin", "pin": "12"}),
             json!({}),
         ] {
             assert!(parse(wrong.clone()).is_err(), "{wrong}");

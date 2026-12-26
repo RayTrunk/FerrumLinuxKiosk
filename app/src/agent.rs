@@ -2,10 +2,11 @@
 //! the session next to the browser and reports the state of the device.
 use crate::config::{parse_shell, replace_file, write_shell, Engine};
 use crate::control::{Command, Core, Overrides, Source};
+use crate::pin::{Check, PinLock};
 use crate::schedule::Moment;
 use crate::settings::Settings;
 use crate::telemetry::Sampler;
-use crate::wire::{receive, send, Hello, Status, Task, ToAgent, ToSession};
+use crate::wire::{receive, send, Hello, Request, Status, Task, ToAgent, ToSession};
 use crate::{mqtt, tv};
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
@@ -15,15 +16,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
-const TICK: Duration = Duration::from_secs(5);
+const TICK: Duration = Duration::from_secs(1);
 const REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a command may take until its sender gets an answer.
 const PATIENCE: Duration = Duration::from_secs(8);
+/// A new resolution or rotation has to be confirmed within this time.
+const TRIAL_TIME: Duration = Duration::from_secs(16);
+/// The settings screen asks for the state every other second while it is open.
+const UNLOCK_TIME: Duration = Duration::from_secs(30);
 
 pub struct Options {
     pub conf: PathBuf,
@@ -90,6 +95,11 @@ struct Agent {
     status: watch::Sender<Option<Status>>,
     waiting: HashMap<u64, oneshot::Sender<Option<String>>>,
     last_task: u64,
+    pin: PinLock,
+    /// Until when the settings screen may change something.
+    unlocked: Option<Instant>,
+    /// What applies again if nobody confirms the new settings.
+    trial: Option<(Core, Instant)>,
     broker: Option<mqtt::Broker>,
     sampler: Sampler,
 }
@@ -111,6 +121,9 @@ pub async fn run(options: Options) -> Result<()> {
         tokio::select! {
             event = queue.recv() => if let Some(event) = event { agent.handle(event) },
             _ = tick.tick() => {
+                if agent.trial.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+                    agent.end_trial(false);
+                }
                 agent.refresh();
                 notify("WATCHDOG=1");
             }
@@ -201,6 +214,7 @@ impl Agent {
         }
         let mut core = Core::new(values, server.as_object().cloned().unwrap_or_default(), overrides);
         let settings = core.settings(Moment::now());
+        let pin = PinLock::load(options.data.join("state/pin.json"));
         Agent {
             options,
             core,
@@ -213,6 +227,9 @@ impl Agent {
             status: watch::channel(None).0,
             waiting: HashMap::new(),
             last_task: 0,
+            pin,
+            unlocked: None,
+            trial: None,
             broker: None,
             sampler: Sampler::default(),
         }
@@ -280,6 +297,7 @@ impl Agent {
                 self.report();
             }
             Event::SessionStarted(id, out) => {
+                self.unlocked = None;
                 self.session = Some((id, out));
                 self.send_settings();
             }
@@ -300,6 +318,13 @@ impl Agent {
                     }
                 }
                 ToAgent::Key(key) => self.volume_key(&key),
+                ToAgent::Request { id, request } => {
+                    let answer = self.screen(request);
+                    if let Some((_, session)) = &self.session {
+                        let session = session.clone();
+                        tokio::spawn(async move { session.send(ToSession::Answer { id, answer: answer.await }) });
+                    }
+                }
             },
             Event::Session(..) | Event::SessionEnded(_) => {}
         }
@@ -323,10 +348,81 @@ impl Agent {
         self.report();
     }
 
+    /// Serves the settings screen.
+    fn screen(&mut self, request: Request) -> Answer {
+        let open = self.unlocked.is_some_and(|until| Instant::now() < until);
+        match request {
+            Request::Open if self.pin.is_set() => now(json!({"ok": false, "why": "pin"})),
+            // Without a PIN only a device that still shows nothing can be set up.
+            Request::Open if self.core.config().url.is_some() => now(json!({"ok": false, "why": "no_pin"})),
+            Request::Open => self.unlock(),
+            Request::Unlock { pin } => match self.pin.check(&pin) {
+                Check::Right => self.unlock(),
+                Check::Wrong(left) => now(json!({"ok": false, "why": "wrong", "left": left})),
+                Check::Locked(seconds) => now(json!({"ok": false, "why": "locked", "seconds": seconds})),
+            },
+            Request::Close => {
+                self.unlocked = None;
+                self.end_trial(false);
+                now(json!({"ok": true}))
+            }
+            _ if !open => now(json!({"ok": false, "why": "closed"})),
+            Request::State => self.unlock(),
+            Request::Config { fields, trial } => self.change(&fields, Source::Local, trial),
+            Request::Keep(keep) => now(json!({"ok": self.end_trial(keep)})),
+            Request::Command(message) => self.command(&message),
+        }
+    }
+
+    fn unlock(&mut self) -> Answer {
+        self.unlocked = Some(Instant::now() + UNLOCK_TIME);
+        let c = self.core.config();
+        let time = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
+        let settings = json!({
+            "player_url": c.url,
+            "resolution": c.resolution.as_deref().unwrap_or("auto"),
+            "rotation": c.rotation,
+            "display_power": c.power.name(),
+            "schedule": {"dark_start": time(c.schedule.start), "dark_end": time(c.schedule.end), "days": c.schedule.days},
+            "display_off_method": c.off_method.name(),
+            "volume": c.volume,
+            "muted": c.muted,
+            "audio_output": c.audio_output.name(),
+            "osk": c.osk.name(),
+            "osk_layout": c.osk_layout.name(),
+            "save_passwords": c.save_passwords,
+        });
+        now(json!({"ok": true, "settings": settings, "state": self.state()}))
+    }
+
+    /// Returns false if there is nothing to confirm any more.
+    fn end_trial(&mut self, keep: bool) -> bool {
+        let Some((before, _)) = self.trial.take() else {
+            return false;
+        };
+        let stored = keep
+            && self
+                .store(&before)
+                .map_err(|e| eprintln!("[flk] Saving the settings: {e:#}"))
+                .is_ok();
+        if !stored {
+            self.core = before;
+            self.refresh();
+        }
+        stored
+    }
+
     fn configure(&mut self, message: &Map<String, Value>, source: Source) -> Answer {
+        self.change(message, source, false)
+    }
+
+    fn change(&mut self, message: &Map<String, Value>, source: Source, trial: bool) -> Answer {
+        self.end_trial(false);
         let before = self.core.clone();
         let outcome = self.core.apply(message, source);
-        if let Err(error) = self.store(&before) {
+        if trial {
+            self.trial = Some((before, Instant::now() + TRIAL_TIME));
+        } else if let Err(error) = self.store(&before) {
             self.core = before;
             return now(json!({"type": "config", "ok": false, "detail": format!("{error:#}")}));
         }
@@ -446,6 +542,10 @@ impl Agent {
                 Box::pin(std::future::ready(Ok("reboot initiated".into())))
             }
             Command::Logs => Box::pin(logs()),
+            Command::SetPin(pin) => {
+                let result = self.pin.set(&pin).map(|()| "PIN set".into()).map_err(|e| format!("{e:#}"));
+                Box::pin(std::future::ready(result))
+            }
             Command::Ping => Box::pin(std::future::ready(Ok("pong".into()))),
         };
         let (id, action) = (message["id"].clone(), message["action"].clone());
@@ -514,6 +614,8 @@ impl Agent {
             "page_error": status.as_ref().and_then(|s| s.page_error.as_ref()),
             "audio_output": status.as_ref().and_then(|s| s.audio_output),
             "touch_present": status.as_ref().map(|s| s.touch),
+            "osk_visible": status.as_ref().map(|s| s.keyboard_visible),
+            "settings_pin_set": self.pin.is_set(),
             "display_name": display.as_ref().map(|d| &d.name),
             "display_modes": display.as_ref().map(|d| &d.modes),
             "display_resolution": display.as_ref().map(|d| &d.resolution),

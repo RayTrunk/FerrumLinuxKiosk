@@ -1,12 +1,14 @@
 use anyhow::{bail, Result};
-use flk::config::{Config, Power, CONF_PATH};
+use flk::config::{Config, Osk, Power, CONF_PATH};
 use flk::hardware::{self, output};
 use flk::link::Link;
 use flk::page::State;
 use flk::session::{self, Control};
 use flk::settings::Settings;
-use flk::{agent, codecs, ctl, net, outputs, status::Lang, wire};
+use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, status::Lang, touch, wire};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
@@ -46,6 +48,13 @@ async fn run_session() -> Result<()> {
     let (reports_out, reports) = watch::channel(hardware::Report::default());
     let (pages_out, pages) = watch::channel(State::Connecting);
     let (keys_out, keys) = mpsc::channel(8);
+    let (questions_out, questions) = mpsc::channel(8);
+    let (visible_out, keyboard_visible) = watch::channel(false);
+    let typed = control.clone();
+    let board = osk_window::start(move |key| drop(typed.try_send(Control::Key(key))));
+    if let Err(error) = &board {
+        eprintln!("[flk] No on-screen keyboard: {error:#}");
+    }
 
     let home = PathBuf::from(std::env::var("HOME").unwrap_or("/home/kiosk".into()));
     let options = session::Options {
@@ -56,11 +65,30 @@ async fn run_session() -> Result<()> {
         browser: "/usr/bin/chromium".into(),
         extra_args: vec!["--ozone-platform=wayland".into()],
         links: net::links,
+        agent: questions_out,
+        keyboard: Box::new(move |command| {
+            visible_out.send_replace(matches!(command, osk::Command::Show(_)));
+            if let Ok(board) = &board {
+                board.send(command);
+            }
+        }),
+        layout: None,
         url: settings.url,
         state: pages_out,
     };
-    tokio::spawn(hardware::keep(settings_in.clone(), reports_out, keys_out));
-    tokio::spawn(follow_settings(settings_in, control.clone(), gpu));
+    let rotation = Arc::new(AtomicU16::new(settings.rotation));
+    let holding = control.clone();
+    touch::watch(rotation.clone(), move || drop(holding.try_send(Control::OpenSettings)))?;
+    let pressed = control.clone();
+    let on_key = move |key: &str| {
+        if key == "settings" {
+            let _ = pressed.try_send(Control::OpenSettings);
+        } else {
+            let _ = keys_out.try_send(key.into());
+        }
+    };
+    tokio::spawn(hardware::keep(settings_in.clone(), reports_out, on_key));
+    tokio::spawn(follow_settings(settings_in, reports.clone(), control.clone(), gpu, rotation));
     let link = Link {
         socket: wire::SOCKET.into(),
         settings: settings_out,
@@ -68,6 +96,8 @@ async fn run_session() -> Result<()> {
         reports,
         pages,
         keys,
+        questions,
+        keyboard_visible,
         browser_version: version.split(" built").next().unwrap_or("").trim().into(),
     };
     tokio::spawn(link.run());
@@ -87,14 +117,33 @@ async fn run_session() -> Result<()> {
 }
 
 /// Passes on the settings that concern the browser, which ignores those that are not new.
-async fn follow_settings(mut settings: watch::Receiver<(u64, Settings)>, control: mpsc::Sender<Control>, gpu: Option<String>) {
-    while settings.changed().await.is_ok() {
-        let (url, av1) = {
-            let (_, settings) = &*settings.borrow_and_update();
-            (settings.url.clone(), settings.av1)
+async fn follow_settings(
+    mut settings: watch::Receiver<(u64, Settings)>,
+    mut reports: watch::Receiver<hardware::Report>,
+    control: mpsc::Sender<Control>,
+    gpu: Option<String>,
+    rotation: Arc<AtomicU16>,
+) {
+    let mut last_layout = None;
+    loop {
+        let (wanted, touch) = (settings.borrow_and_update().1.clone(), reports.borrow_and_update().touch);
+        rotation.store(wanted.rotation, Ordering::Relaxed);
+        let shown = match wanted.osk {
+            Osk::On => true,
+            Osk::Auto => touch,
+            Osk::Off => false,
         };
-        let _ = control.send(Control::Url(url)).await;
-        let _ = control.send(Control::HideAv1(codecs::hide_av1(av1, gpu.as_deref()))).await;
+        let layout = Some(shown.then_some(wanted.osk_layout));
+        if layout != last_layout {
+            let _ = control.send(Control::Keyboard(layout.flatten())).await;
+            last_layout = layout;
+        }
+        let _ = control.send(Control::Url(wanted.url)).await;
+        let _ = control.send(Control::HideAv1(codecs::hide_av1(wanted.av1, gpu.as_deref()))).await;
+        tokio::select! {
+            changed = settings.changed() => if changed.is_err() { return },
+            _ = reports.changed() => {}
+        }
     }
 }
 

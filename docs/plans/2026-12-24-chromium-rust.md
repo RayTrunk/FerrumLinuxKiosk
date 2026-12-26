@@ -147,11 +147,13 @@ Rules:
 - It opens when a text field gets the focus, and closes on the hide key or when the focus is lost.
 - Layouts German (default, with umlauts, ß and €) and English. Number, phone, email and web address fields get a suitable layout.
 - It appears in the half of the screen that was not touched, so that it does not cover the field.
-- FLK draws the keyboard itself instead of using a separate program. This also works in embedded pages of other hosts. Tested on the device: focus was detected and `Grüße ÄÖß€` was entered in such a frame, and the page could not see FLK's interface.
+- FLK draws the keyboard itself, on a layer of the compositor above the browser. Inside the page it would be dead as soon as the page opens a modal dialog, such as a login. Pages can neither see nor cover it. It also works in embedded pages of other hosts.
+- It disappears after 60 s without a key, because a visitor who leaves does not close it.
 - Input is never logged. Password fields show no key preview.
 
 ### 4.6 Settings screen on the device
-- Opens with Ctrl+Alt+S on a keyboard, or by holding the top left corner for 5 s on a touchscreen.
+- Opens with Ctrl+Alt+S on a keyboard, or by holding the top left corner for 5 s on a touchscreen. FLK reads the touchscreen itself for this, because the browser takes a long touch away from the page.
+- It is a window of its own in front of the page.
 - Protected by a PIN. During the first setup, while no page is configured, it opens without one and asks for a new PIN. Without a PIN it cannot be opened once a page is running. The server and `flk ctl` can set a new PIN at any time.
 - The agent checks the PIN, not the browser session, and accepts changes from the session only after that. After 5 wrong PINs it is locked for 5 minutes. Only a salted hash of the PIN is stored.
 - Shows and changes: page address, sound on/off and volume, output, on-screen keyboard, display schedule and method, rotation, resolution, language of the keyboard. Also shows ID, IP addresses and versions, and offers reload, update and restart.
@@ -265,7 +267,23 @@ Each phase is its own branch and is merged only after its checks pass on the tes
 | **3. Local operation** | OSK with both layouts, settings screen with PIN | A new device can be set up completely without a server. The page cannot reach the settings screen. Keyboard input works in normal pages, embedded pages and full-screen elements, and on pages with a strict Content Security Policy. Checked on a real touchscreen. |
 | **4. Server** | API fields, commands, screenshot on both sides | Tests for limits and for old devices pass. |
 | **5. Updates** | GitHub releases, app packages with system part, signature, rollback, browser rollback with profile copy | A wrong signature is rejected. A deliberately broken version and a power cut during the update both end in a working device. |
-| **6. Delivery** | `install.sh`, ISO, README, checklist | Fresh installation with UEFI and BIOS works, an existing device can be converted with `install.sh` without losing its config. |
+| **6. Delivery** | `install.sh`, ISO with the approved screens below, README, checklist | Fresh installation with UEFI and BIOS works, an existing device can be converted with `install.sh` without losing its config. |
+
+### Installer screens (approved on 2026-12-26)
+
+The installer appears as Ferrum Linux Kiosk from the first picture on and does not mention Debian. "Based on Debian 13" stands in the README and on the settings screen, and the licenses stay complete. The internal system name (`/etc/os-release`) stays Debian, because updates depend on it.
+
+| Screen | Behavior |
+|---|---|
+| [Start menu](installer/inst-1-start.png) | Starts from the disk after 30 s. A forgotten USB stick deletes nothing. |
+| [Confirmation](installer/inst-2-disk.png) | Names the disk and what is on it. "Cancel" is selected. |
+| [Installation](installer/inst-3-run.png) | One progress bar with five steps. |
+| [Finished](installer/inst-4-done.png) | Device ID and address, restarts when the stick is removed. |
+| [Error](installer/inst-5-error.png) | Says what is missing and what to do. |
+
+- The start menu is a GRUB theme. The other screens are drawn by `flk` while the Debian installer works unseen. This has to be proven first. Otherwise the graphical Debian installer with logo and colors of FLK is used.
+- An ISO without the question, for many devices, is a separate file with a clear name.
+- GRUB, the boot entry and the text console of the installed device also say Ferrum Linux Kiosk.
 
 Then the test device runs for 7 days. Target: no manual intervention, no browser crash loop, browser memory stable after the first day. Only then is Cog removed, in a separate change. Until then `ENGINE="cog"` switches back, without status screen, keyboard and live display changes.
 

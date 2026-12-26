@@ -13,6 +13,11 @@ pub fn has_display(outputs: &Value) -> bool {
     active(outputs).next().is_some()
 }
 
+/// Name of the display that shows the page.
+pub fn first_display(outputs: &Value) -> Option<&str> {
+    active(outputs).next()?["name"].as_str()
+}
+
 fn active(outputs: &Value) -> impl Iterator<Item = &Value> {
     outputs.as_array().into_iter().flatten().filter(|o| o["active"] == true)
 }
@@ -239,6 +244,7 @@ mod tests {
     #[test]
     fn a_display_counts_only_while_it_is_active() {
         assert!(has_display(&monitor()));
+        assert_eq!(first_display(&monitor()), Some("HDMI-A-1"));
         assert!(!has_display(&json!([{"name": "HDMI-A-1", "active": false}])));
         assert!(!has_display(&Value::Null));
     }

@@ -60,8 +60,8 @@ pub fn body(v: &View) -> String {
             "",
             t("Keine Seite eingerichtet", "No page configured"),
             t(
-                "Adresse über den Server setzen oder als PLAYER_URL in /data/config/flk.conf eintragen.",
-                "Set the address on the server or as PLAYER_URL in /data/config/flk.conf.",
+                "Einstellungen öffnen: Strg+Alt+S drücken oder die Ecke oben links 5 Sekunden halten.",
+                "Open the settings: press Ctrl+Alt+S or hold the top left corner for 5 seconds.",
             )
             .to_string(),
         ),

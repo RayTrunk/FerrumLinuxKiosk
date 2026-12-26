@@ -23,8 +23,19 @@ pub enum Hello {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToSession {
-    Settings { seq: u64, settings: Settings },
-    Do { id: u64, task: Task },
+    Settings {
+        seq: u64,
+        settings: Settings,
+    },
+    Do {
+        id: u64,
+        task: Task,
+    },
+    /// Answer to a request of the settings screen.
+    Answer {
+        id: u64,
+        answer: Value,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -35,9 +46,32 @@ pub enum Task {
     Identify(u64),
 }
 
+/// What the settings screen asks for. Everything but the first three needs the PIN.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    Open,
+    Unlock {
+        pin: String,
+    },
+    Close,
+    State,
+    /// With `trial` the old settings return unless `Keep(true)` follows.
+    Config {
+        fields: serde_json::Map<String, Value>,
+        trial: bool,
+    },
+    Keep(bool),
+    Command(Value),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToAgent {
+    Request {
+        id: u64,
+        request: Request,
+    },
     Status(Box<Status>),
     Done {
         id: u64,
@@ -58,6 +92,7 @@ pub struct Status {
     pub display: Option<Display>,
     pub audio_output: Option<AudioOutput>,
     pub touch: bool,
+    pub keyboard_visible: bool,
 }
 
 pub async fn send(writer: &mut (impl AsyncWrite + Unpin), message: &impl Serialize) -> Result<()> {

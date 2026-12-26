@@ -14,6 +14,7 @@
   "PromotionsEnabled": false,
   "RestoreOnStartup": 1,
   "ScreenCaptureAllowed": false,
+  "SpellcheckEnabled": false,
   "SyncDisabled": true,
   "TranslateEnabled": false,
   "URLBlocklist": ["chrome://*", "file://*", "view-source:*", "devtools://*"],

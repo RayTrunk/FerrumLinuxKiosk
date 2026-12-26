@@ -1,8 +1,11 @@
 //! Runs the session against a real, headless Chromium. Needs `FLK_TEST_BROWSER`, see tests/browser.sh.
+use flk::config::OskLayout;
 use flk::net::Link;
+use flk::osk::{Command as Board, Field, Key, Kind};
 use flk::page::State;
 use flk::session::{run, Control, Options};
 use flk::status::Lang;
+use flk::wire::Request;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,6 +68,7 @@ struct Kiosk {
     control: mpsc::Sender<Control>,
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
     profile: PathBuf,
+    board: Arc<Mutex<Option<Field>>>,
 }
 
 fn links() -> Vec<Link> {
@@ -76,6 +80,25 @@ fn links() -> Vec<Link> {
 
 impl Kiosk {
     fn start(name: &str, url: Option<String>) -> Self {
+        let board = Arc::new(Mutex::new(None));
+        let shown = board.clone();
+        let (agent, mut questions) = mpsc::channel::<(Request, oneshot::Sender<Value>)>(8);
+        // Stands in for the agent. The PIN is 1234.
+        tokio::spawn(async move {
+            let open = || {
+                serde_json::json!({"ok": true, "state": {"settings_pin_set": true, "app_version": "1"}, "settings": {
+                    "player_url": "https://p.example/", "volume": 40, "muted": true, "resolution": "auto", "rotation": 0,
+                    "display_power": "on", "schedule": {"dark_start": "22:00", "dark_end": "06:00", "days": []},
+                    "display_off_method": "auto", "audio_output": "auto", "osk": "auto", "osk_layout": "de", "save_passwords": true}})
+            };
+            while let Some((request, reply)) = questions.recv().await {
+                let _ = reply.send(match request {
+                    Request::Open => serde_json::json!({"ok": false, "why": "pin"}),
+                    Request::Unlock { pin } if pin != "1234" => serde_json::json!({"ok": false, "why": "wrong", "left": 4}),
+                    _ => open(),
+                });
+            }
+        });
         let profile = std::env::temp_dir().join(format!("flk-test-{name}"));
         let options = Options {
             url,
@@ -87,18 +110,29 @@ impl Kiosk {
             browser: std::env::var("FLK_TEST_BROWSER").expect("FLK_TEST_BROWSER is the path of Chromium"),
             extra_args: vec!["--headless=new".into()],
             links,
+            agent,
+            keyboard: Box::new(move |command| {
+                *shown.lock().unwrap() = match command {
+                    Board::Show(field) => Some(field),
+                    Board::Hide => None,
+                }
+            }),
+            layout: Some(OskLayout::De),
         };
         let (control, requests) = mpsc::channel(8);
         Kiosk {
             control,
             task: tokio::spawn(run(options, requests)),
             profile,
+            board,
         }
     }
     async fn eval(&self, script: &str) -> Value {
         let (tx, rx) = oneshot::channel();
         self.control.send(Control::Evaluate(script.into(), tx)).await.unwrap();
-        rx.await.unwrap_or_default()
+        // A window that is just being closed does not answer any more.
+        let answer = tokio::time::timeout(Duration::from_secs(2), rx).await;
+        answer.ok().and_then(Result::ok).unwrap_or_default()
     }
     async fn state(&self) -> State {
         let (tx, rx) = oneshot::channel();
@@ -122,6 +156,27 @@ impl Kiosk {
             serde_json::json!(text)
         ))
         .await;
+    }
+    /// Waits for the keyboard and returns the kind of field and whether it appears above.
+    async fn keyboard(&self, wanted: Option<(Kind, bool)>) {
+        for _ in 0..50 {
+            let board = self.board.lock().unwrap().map(|f| (f.kind, f.above));
+            if board == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("keyboard is {:?}, not {wanted:?}", self.board.lock().unwrap());
+    }
+    async fn type_keys(&self, text: &str) {
+        for c in text.chars() {
+            let key = match c {
+                '<' => Key::Backspace,
+                '>' => Key::Action,
+                c => Key::Text(c.into()),
+            };
+            self.control.send(Control::Key(key)).await.unwrap();
+        }
     }
     async fn reload(&self) -> bool {
         let (tx, rx) = oneshot::channel();
@@ -382,5 +437,103 @@ async fn identify_appears_above_the_page_and_goes_away() {
         .await;
     assert_eq!(content, true, "the page cannot read it");
     k.until("!document.getElementById('flk-identify')").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_keyboard_types_into_pages_and_frames() {
+    let server = Server::new().await;
+    server.set(
+        "/inner",
+        200,
+        "<input id=i oninput=\"parent.postMessage('inner ' + value, '*')\"><script>onmessage = () => i.focus()</script>",
+    );
+    let body = format!(
+        "<style>input {{ display: block }}</style><script>window.got = []; onmessage = e => got.push(e.data)</script>\
+         <form onsubmit='got.push(\"sent\"); return false'><input id=a><input id=b type=email><button>Send</button></form>\
+         <input id=n type=number><input id=r readonly><div id=c contenteditable>x</div><dialog id=d><input id=m></dialog>\
+         <iframe id=f src='http://localhost:{}/inner'></iframe>",
+        server.port
+    );
+    let k = Kiosk::start("type", Some(server.set("/", 200, &body)));
+    k.until("!!window.got && !!document.getElementById('f')").await;
+    k.keyboard(None).await;
+    k.eval("a.focus()").await;
+    k.keyboard(Some((Kind::Text, false))).await;
+    k.type_keys("Grüße ÄÖß€x<").await;
+    k.until("a.value === 'Grüße ÄÖß€'").await;
+    k.type_keys(">").await;
+    k.keyboard(Some((Kind::Email, false))).await;
+    k.type_keys("a@b.de>").await;
+    k.until("b.value === 'a@b.de' && got.includes('sent')").await;
+    k.eval("n.focus()").await;
+    k.keyboard(Some((Kind::Number, false))).await;
+    k.eval("r.focus()").await;
+    k.keyboard(None).await;
+    k.eval("c.focus()").await;
+    k.keyboard(Some((Kind::Text, false))).await;
+    // Everything outside of a modal dialog is dead for the page, but the keyboard is not part of it.
+    k.eval("d.showModal(); m.focus()").await;
+    k.type_keys("modal").await;
+    k.until("m.value === 'modal'").await;
+    k.eval("d.close(); document.activeElement.blur()").await;
+    k.keyboard(None).await;
+    // The frame belongs to another site and runs in a process of its own.
+    k.eval("f.focus(); f.contentWindow.postMessage(1, '*')").await;
+    k.keyboard(Some((Kind::Text, false))).await;
+    k.type_keys("Öl").await;
+    k.until("got.includes('inner Öl')").await;
+    k.eval("f.focus(); 1").await;
+    k.type_keys("\t").await;
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_page_cannot_reach_the_keyboard_or_open_the_settings() {
+    let server = Server::new().await;
+    let page = "<input id=a autofocus><script>window.found = [typeof flkFocus, typeof flkNext, typeof flkAgent].join()</script>";
+    let k = Kiosk::start("shield", Some(server.set("/", 200, page)));
+    k.until("window.found === 'undefined,undefined,undefined'").await;
+    k.keyboard(Some((Kind::Text, false))).await;
+    k.control.send(Control::Key(Key::Hide)).await.unwrap();
+    k.keyboard(None).await;
+    // Only a real finger counts, not an event that the page makes up.
+    k.eval("dispatchEvent(new PointerEvent('pointerdown', {screenX: 1, screenY: 1})); window.mine = 1")
+        .await;
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    assert_eq!(k.eval("window.mine").await, 1, "the page is still in front");
+    k.quit().await;
+}
+
+#[tokio::test]
+async fn the_settings_screen_covers_the_page_until_it_is_closed() {
+    let server = Server::new().await;
+    let k = Kiosk::start("settings", Some(server.set("/", 200, "<input id=a autofocus>running page")));
+    k.shows("running page").await;
+    k.eval("window.kept = 1").await;
+    k.control.send(Control::OpenSettings).await.unwrap();
+    k.shows("Enter the PIN").await;
+    k.keyboard(None).await;
+    k.type_keys("9999").await;
+    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.shows("Wrong PIN. 4 attempts left.").await;
+    k.type_keys("1234").await;
+    k.eval("document.querySelector('[data-x=ok]').click()").await;
+    k.shows("(C) R. Trunk").await;
+    k.eval("document.getElementById('url').focus()").await;
+    k.keyboard(Some((Kind::Url, false))).await;
+    k.type_keys("neu").await;
+    k.until("document.getElementById('url').value.startsWith('neu')").await;
+    k.eval("document.querySelector('[data-sect=sound]').click(); document.querySelector('[data-sect=page]').click()")
+        .await;
+    k.until("document.getElementById('url').value.startsWith('neu')").await;
+    k.eval("document.querySelector('[data-do=done]').click()").await;
+    k.shows("running page").await;
+    assert_eq!(k.eval("window.kept").await, 1, "the page was not loaded again");
+    k.until("document.visibilityState === 'visible'").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    k.keyboard(None).await;
+    k.control.send(Control::OpenSettings).await.unwrap();
+    k.shows("Enter the PIN").await;
     k.quit().await;
 }

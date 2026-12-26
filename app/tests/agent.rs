@@ -1,7 +1,7 @@
 //! Runs the agent with a session and a command line made up by the test.
 use flk::agent::{run, Options};
 use flk::settings::{Screen, Settings};
-use flk::wire::{receive, send, Hello, Status, Task, ToAgent, ToSession};
+use flk::wire::{receive, send, Hello, Request, Status, Task, ToAgent, ToSession};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -99,6 +99,21 @@ impl Session {
         match self.next().await {
             ToSession::Settings { seq, settings } => (seq, settings),
             other => panic!("{other:?}"),
+        }
+    }
+    /// Asks as the settings screen. New settings that arrive in the meantime are confirmed and returned.
+    async fn ask(&mut self, request: Request) -> (Value, Option<Settings>) {
+        send(&mut self.writer, &ToAgent::Request { id: 1, request }).await.unwrap();
+        let mut new = None;
+        loop {
+            match self.next().await {
+                ToSession::Answer { answer, .. } => return (answer, new),
+                ToSession::Settings { seq, settings } => {
+                    self.report(seq, None).await;
+                    new = Some(settings);
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
     async fn report(&mut self, applied: u64, error: Option<&str>) {
@@ -254,6 +269,74 @@ async fn a_setting_that_cannot_be_saved_does_not_apply() {
     let answer = d.set(json!({"volume": 30})).await;
     assert_eq!(answer["ok"], false);
     assert_eq!(d.ask(Hello::Status).await["volume"], 40);
+}
+
+fn fields(value: Value) -> serde_json::Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_settings_screen_needs_the_pin() {
+    let d = Device::new("pin", CONF).await;
+    let mut session = d.session().await;
+    session.settings().await;
+    let change = || Request::Config {
+        fields: fields(json!({"volume": 10})),
+        trial: false,
+    };
+    let why = |(answer, _): (Value, _)| answer["why"].clone();
+    assert_eq!(why(session.ask(Request::Open).await), "no_pin", "a page is running");
+    assert_eq!(why(session.ask(change()).await), "closed");
+
+    assert_eq!(d.command(json!({"action": "set_pin", "pin": "0815"})).await["detail"], "PIN set");
+    assert_eq!(why(session.ask(Request::Open).await), "pin");
+    let (answer, _) = session.ask(Request::Unlock { pin: "1111".into() }).await;
+    assert_eq!((&answer["why"], &answer["left"]), (&json!("wrong"), &json!(4)));
+    assert_eq!(why(session.ask(change()).await), "closed");
+
+    let (answer, _) = session.ask(Request::Unlock { pin: "0815".into() }).await;
+    assert_eq!((&answer["ok"], &answer["settings"]["volume"]), (&json!(true), &json!(40)));
+    let (answer, settings) = session.ask(change()).await;
+    assert_eq!((&answer["ok"], settings.unwrap().volume), (&json!(true), 10));
+    session.ask(Request::Close).await;
+    assert_eq!(why(session.ask(Request::State).await), "closed");
+    assert_eq!(d.ask(Hello::Status).await["settings_pin_set"], true);
+}
+
+#[tokio::test]
+async fn a_new_device_opens_without_a_pin() {
+    let d = Device::new("fresh", "PLAYER_URL=\n").await;
+    let mut session = d.session().await;
+    session.settings().await;
+    assert_eq!(session.ask(Request::Open).await.0["ok"], true);
+    let set = json!({"action": "set_pin", "pin": "1234"});
+    assert_eq!(session.ask(Request::Command(set)).await.0["ok"], true);
+    assert_eq!(session.ask(Request::Open).await.0["why"], "pin");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_resolution_returns() {
+    let d = Device::new("trial", "PLAYER_URL=\n").await;
+    let mut session = d.session().await;
+    session.settings().await;
+    session.ask(Request::Open).await;
+    let turn = |degrees| Request::Config {
+        fields: fields(json!({"rotation": degrees})),
+        trial: true,
+    };
+    let (answer, settings) = session.ask(turn(90)).await;
+    assert_eq!((&answer["ok"], settings.unwrap().rotation), (&json!(true), 90));
+    assert!(
+        !d.read("flk.conf").contains("DISPLAY_ROTATION"),
+        "a power cut now also brings back the old one"
+    );
+    let (_, settings) = session.ask(Request::Keep(false)).await;
+    assert_eq!(settings.unwrap().rotation, 0);
+
+    session.ask(turn(180)).await;
+    assert_eq!(session.ask(Request::Keep(true)).await.0["ok"], true);
+    assert!(d.read("flk.conf").contains("DISPLAY_ROTATION='180'"));
+    assert_eq!(session.ask(Request::Keep(true)).await.0["ok"], false, "nothing is left to confirm");
 }
 
 /// One request to the management API of the test server.

@@ -1,5 +1,5 @@
 //! What can be configured, and what the browser session needs to know of it.
-use crate::config::{is_mode, is_page, AudioOutput, Av1, Config, Engine, OffMethod, Power};
+use crate::config::{is_mode, is_page, AudioOutput, Av1, Config, Engine, OffMethod, Osk, OskLayout, Power};
 use crate::schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +14,11 @@ pub fn check(name: &str, value: &Value) -> Result<Option<Entries>, &'static str>
     let flag = || value.as_bool().map(|b| b.to_string()).ok_or("must be true or false");
     let entry = match name {
         "engine" => ("ENGINE", choice(Engine::NAMES, "must be chromium or cog")?),
-        "mode" => ("MODE", choice(&["drm", "wayland-osk"], "must be drm or wayland-osk")?),
+        // Older servers ask for the keyboard this way.
+        "mode" if text == Some("wayland-osk") => return Ok(Some(vec![("MODE", "wayland-osk".into()), ("OSK", "on".into())])),
+        "mode" => ("MODE", choice(&["drm"], "must be drm or wayland-osk")?),
+        "osk" => ("OSK", choice(Osk::NAMES, "must be auto, on or off")?),
+        "osk_layout" => ("OSK_LAYOUT", choice(OskLayout::NAMES, "must be de or en")?),
         "player_url" => {
             let url = text.filter(|t| t.is_empty() || is_page(t));
             ("PLAYER_URL", url.ok_or("must be an http or https address, or empty")?.into())
@@ -82,6 +86,8 @@ pub struct Settings {
     pub muted: bool,
     pub audio_output: AudioOutput,
     pub volume_keys: bool,
+    pub osk: Osk,
+    pub osk_layout: OskLayout,
     pub av1: Av1,
 }
 
@@ -103,6 +109,8 @@ impl Settings {
             muted: config.muted || !on,
             audio_output: config.audio_output,
             volume_keys: config.local_volume_keys,
+            osk: config.osk,
+            osk_layout: config.osk_layout,
             av1: config.av1,
         }
     }

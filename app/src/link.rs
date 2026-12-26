@@ -3,8 +3,10 @@ use crate::hardware::Report;
 use crate::page::State;
 use crate::session::Control;
 use crate::settings::Settings;
-use crate::wire::{receive, send, Hello, Status, Task, ToAgent, ToSession};
+use crate::wire::{receive, send, Hello, Request, Status, Task, ToAgent, ToSession};
 use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::BufReader;
@@ -19,6 +21,9 @@ pub struct Link {
     pub pages: watch::Receiver<State>,
     pub keys: mpsc::Receiver<String>,
     pub browser_version: String,
+    /// Questions of the settings screen. Without an agent they get no answer.
+    pub questions: mpsc::Receiver<(Request, oneshot::Sender<Value>)>,
+    pub keyboard_visible: watch::Receiver<bool>,
 }
 
 impl Link {
@@ -32,6 +37,7 @@ impl Link {
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
             while self.keys.try_recv().is_ok() {}
+            while self.questions.try_recv().is_ok() {}
         }
     }
 
@@ -52,6 +58,7 @@ impl Link {
             display: hardware.display,
             audio_output: hardware.audio_output,
             touch: hardware.touch,
+            keyboard_visible: *self.keyboard_visible.borrow_and_update(),
         }
     }
 
@@ -70,6 +77,7 @@ impl Link {
         });
         let (done, mut results) = mpsc::unbounded_channel();
         let mut last = None;
+        let (mut asked, mut last_question) = (HashMap::new(), 0);
         let result = loop {
             let status = self.status();
             if last.as_ref() != Some(&status) {
@@ -80,11 +88,22 @@ impl Link {
                 message = messages.recv() => match message {
                     Some(Ok(ToSession::Settings { seq, settings })) => { let _ = self.settings.send((seq, settings)); }
                     Some(Ok(ToSession::Do { id, task })) => self.start(id, task, done.clone()),
+                    Some(Ok(ToSession::Answer { id, answer })) => {
+                        if let Some(reply) = asked.remove(&id) {
+                            let _: Result<(), Value> = oneshot::Sender::send(reply, answer);
+                        }
+                    }
                     Some(Err(error)) => break Err(error),
                     None => break Ok(()),
                 },
                 Some(result) = results.recv() => send(&mut writer, &result).await?,
                 Some(key) = self.keys.recv() => send(&mut writer, &ToAgent::Key(key)).await?,
+                Some((request, reply)) = self.questions.recv() => {
+                    last_question += 1;
+                    asked.insert(last_question, reply);
+                    send(&mut writer, &ToAgent::Request { id: last_question, request }).await?;
+                }
+                _ = self.keyboard_visible.changed() => {}
                 _ = self.reports.changed() => {}
                 _ = self.pages.changed() => {}
             }
