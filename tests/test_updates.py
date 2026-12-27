@@ -193,7 +193,6 @@ def browser(device):
     device.fake.command("apt-cache", f'echo "  Candidate: $(cat {d}/offered)"')
     device.fake.command("apt-mark", f'if [[ $1 == hold ]]; then touch {d}/held; else rm -f {d}/held; fi')
     device.fake.command("dpkg", f'[[ "$1" != --force-confold ]] || basename "$3" .deb | cut -d _ -f 2 > {d}/status')
-    device.fake.command("dpkg-deb", "echo chromium")
     device.fake.command("flk", "exit 0")
     (d / "offered").write_text("2\n")
     profile = d / "data/kiosk/chromium"
@@ -224,6 +223,7 @@ def test_a_browser_that_does_not_work_is_taken_back_with_its_profile(browser):
     assert (browser.profile / "Default/Cookies").read_text() == "logged in\n"
     assert not (browser.profile / "Default/Cache").exists(), "caches are not copied"
     assert (browser.rollback()["part"], browser.rollback()["version"]) == ("browser", "2")
+    assert "apt-mark hold chromium chromium-common" in browser.fake.calls()
     browser.night()
     assert browser.status.read_text() == "1\n", "the same version is not installed again"
     (browser.dir / "offered").write_text("3\n")

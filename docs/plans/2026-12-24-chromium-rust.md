@@ -1,6 +1,6 @@
 # FLK rebuild: Chromium and one Rust binary
 
-Status: approved by the owner on 2026-12-24. Phases 1 to 4b are done. Phases 5 and 6 are open, and so are the checks with a real touchscreen and the 7-day test.
+Status: approved by the owner on 2026-12-24. Phases 1 to 5 are done. Phase 6 is open, and so are the checks with a real touchscreen and the 7-day test.
 
 ## 1. Why
 
@@ -239,19 +239,20 @@ The root filesystem **stays read-only**. It is only writable for the moment in w
 | FLK app | signed package from GitHub Releases | `/data/flk/app/<version>/` | nightly, `update_now` with `app` |
 
 **App**
-1. The package is downloaded over HTTPS, and its Ed25519 signature is checked against the public key in the read-only root filesystem. Older versions than the installed one are rejected.
-2. The link `current` moves to the new version, `previous` keeps the old one, and both services restart.
-3. The version counts as good after 120 s with a working agent and a displayed page or status screen. "Page not reachable" is no reason for a rollback.
-4. After 3 failed starts or 5 minutes without success, `previous` returns, the version is blocked and reported in `last_rollback`.
-5. The version from the ISO stays in `/usr/lib/flk/` as the last resort. A small start script selects the version, so that this still works if a new binary does not start at all.
+1. The device loads a small manifest over HTTPS and checks its Ed25519 signature against the public key in the read-only root filesystem. The manifest names the version, size and SHA-256 of the package. Versions that are not newer, or that did not work on this device, are refused.
+2. The package is unpacked to its own folder. The link `current` moves to it, `previous` keeps the old one, and both services restart.
+3. The version counts as good after 120 s with a displayed page or status screen. "Page not reachable" is no reason for a rollback. Without a display only the app is judged, not the browser.
+4. After 3 failed starts, or after 6 minutes without success, `previous` returns. The version is blocked and reported in `last_rollback`.
+5. The version from the installation stays in `/usr/lib/flk/` as the last resort. The start script `flk` selects the version, and the shell script `flk-app` switches it, so that this still works if a new binary does not start at all.
 
-`APP_UPDATE_URL` points to the latest GitHub release and can be changed for own servers. Empty means no app updates. **Devices can only load releases that are public.** The repository has been public since 2026-12-27, so no device needs a GitHub access key.
+`APP_UPDATE_URL` points to the latest GitHub release and can be changed for own servers. Empty means no app updates.
 
-Releases are built and signed by CI from a version tag. They are never created automatically from every commit. The private signing key never belongs on a device or in the repository.
+Releases are built and signed by GitHub Actions from a version tag, together with an ISO. They are never created automatically from every commit. The private signing key never belongs on a device or in the repository.
 
 **Browser**
-- The packages of the running and the previous version are kept in `/data/flk/debs/`. If Chromium does not reach a working state after an update and reboot, FLK reinstalls the previous version once and reports it.
-- An older Chromium may not accept a profile that a newer one has changed. FLK therefore copies the profile (without cache) before every browser update and restores this copy together with the old version, so that logins survive a rollback.
+- The packages of the running and the previous version are kept in `/data/flk/debs/`. If Chromium shows nothing within 6 minutes after an update and reboot, FLK reinstalls the previous version once, blocks the new one and reports it.
+- An older Chromium may not accept a profile that a newer one has changed. FLK therefore copies the profile (without caches) before the new browser starts for the first time and restores this copy together with the old version, so that logins survive a rollback.
+- App and browser never change in the same night, otherwise it would not be clear which one to take back.
 - Changes to the root filesystem need a reboot, as today. The nightly run stays at 03:00 plus up to 25 minutes.
 
 **New functions later**

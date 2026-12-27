@@ -37,6 +37,13 @@
 - [ ] After a manual `sudo /usr/local/sbin/flk-maintenance-update`, `/` is `ro` again
 - [ ] Hardware watchdog is active (`systemctl show -p RuntimeWatchdogUSec`)
 
+## Updates of app and browser
+- [ ] `flk ctl update_now app` installs a newer release, and after two minutes `/data/flk/app/trial` is gone
+- [ ] A package with a wrong signature is refused
+- [ ] A version that does not start is taken back, `last_rollback` names it
+- [ ] Pulling the plug during an update ends in a working device
+- [ ] After a rollback of Chromium the logins are still there
+
 ## Cookie banners
 - [ ] With `cookie_banner=reject`, a page with a known banner shows no banner a few seconds after loading
 - [ ] With `cookie_banner=accept`, embedded content of that page appears

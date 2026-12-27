@@ -14,7 +14,7 @@ FLK turns an x86 PC into a screen that shows one web page: a sign, a menu board,
 | Network trouble | A running page stays on screen when the connection drops. If the page cannot be opened, the device says why and tries again. |
 | Power loss | The root filesystem is read-only, with an `overlayfs` layer in RAM. Settings and logins are on a separate `/data` partition. |
 | Watchdogs | The hardware watchdog restarts a frozen device after 30 seconds. `systemd` restarts services that crash or stop reporting. |
-| Updates | Debian security updates are installed nightly from 03:00, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`. A daily restart is optional. |
+| Updates | Debian security updates and signed FLK updates are installed nightly from 03:00, only between `UPDATE_WINDOW_START` and `UPDATE_WINDOW_END`. If a new version of FLK or Chromium does not work, the device returns to the previous one. |
 | Sound and display | Volume, output, resolution, rotation and dark hours change without restarting the browser. Sound is off until you switch it on. |
 | On-screen keyboard | English and German. It appears for text fields when there is a touchscreen. |
 | Control on site | A settings screen with a PIN, and `flk ctl` for root. |
@@ -34,7 +34,7 @@ The screens show example content.
 
 FLK is at version 0.4.0. There are no releases or ready-made ISO files yet, so you build it yourself. It runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI and BIOS.
 
-Not tested on real hardware yet: touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation. The new installer screens and signed app updates are planned, see the [plan](docs/plans/2026-12-24-chromium-rust.md).
+Not tested on real hardware yet: touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation. The new installer screens are planned, see the [plan](docs/plans/2026-12-24-chromium-rust.md).
 
 ## Installation
 
@@ -137,6 +137,27 @@ While the overlay is active, changes to `/` only reach the RAM. Make permanent c
 sudo flk-root-exec apt-get install <package>
 sudo reboot
 ```
+
+## Updates
+
+Every night the device installs Debian's security updates and looks for a new version of FLK at `APP_UPDATE_URL`, which is the latest release of this repository. An empty value switches FLK updates off. `sudo flk ctl update_now` starts everything at once, `update_now app` only FLK.
+
+- A package is only used if its Ed25519 signature matches `/usr/share/flk/update-key.pem` and if it is newer than the installed version.
+- A new version has to show a page or the status screen for two minutes. After three failed starts, or if nothing appears within six minutes, the device returns to the previous version and does not try the new one again.
+- The same applies to Chromium. Its profile is copied before the update and comes back together with the old version, so logins survive.
+- A power cut during an update is safe. The next start finishes the update or takes it back.
+- Without a connected display the device cannot tell whether a new Chromium works. It waits until there is one.
+- The management website shows an update that was taken back on the "Device" tab.
+
+### Making a release
+
+The first time, create the key pair on your own computer. The private key becomes the secret `FLK_SIGNING_KEY` of the environment `release` on GitHub. Keep a copy in a safe place, because devices accept no other key.
+```bash
+openssl genpkey -algorithm ed25519 -out flk-signing-key.pem
+openssl pkey -in flk-signing-key.pem -pubout -out rootfs/usr/share/flk/update-key.pem
+gh secret set FLK_SIGNING_KEY --env release < flk-signing-key.pem
+```
+Then, for every release, raise the version in `app/Cargo.toml`, commit it and push a tag with the same number, such as `v0.5.0`. GitHub runs the tests, builds the program and the ISO, signs the package and publishes the release.
 
 ## Settings screen
 

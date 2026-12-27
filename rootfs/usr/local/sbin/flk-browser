@@ -113,7 +113,7 @@ reinstall() {
   dpkg --configure -a
   dpkg --force-confold -i "$1"/*.deb < /dev/null
   # shellcheck disable=SC2046
-  apt-mark hold $(dpkg-deb -W --showformat='${Package}\n' "$1"/*.deb)
+  apt-mark hold $(installed | cut -d ' ' -f 1)
 }
 
 # Every step can be repeated. "trial" goes last, so that a power cut only delays the way back.
