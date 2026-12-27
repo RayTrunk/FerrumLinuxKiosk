@@ -1,0 +1,84 @@
+# A tag such as v0.5.0 builds, signs and publishes a version. Started by hand, it only builds the ISO.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build the program
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl && rustup default stable
+          ./app/build.sh
+          version="$(dist/flk --version)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::The tag ${GITHUB_REF_NAME} does not match version ${version} in app/Cargo.toml"
+            exit 1
+          fi
+          echo "ISO=flk-${version}-installer-ERASES-THE-DISK.iso" >> "${GITHUB_ENV}"
+      - name: Build the ISO
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorriso cpio rsync
+          source installer/debian.env
+          name="debian-${DEBIAN_VERSION}-amd64-netinst.iso"
+          for folder in "debian-cd/${DEBIAN_VERSION}" "cdimage/archive/${DEBIAN_VERSION}"; do
+            curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}" "https://cdimage.debian.org/${folder}/amd64/iso-cd/${name}" && break
+          done
+          echo "${DEBIAN_SHA256}  ${RUNNER_TEMP}/${name}" | sha256sum --check
+          mkdir -p out
+          WORK_DIR="${RUNNER_TEMP}/iso" ./installer/build-iso.sh "${RUNNER_TEMP}/${name}" "${PWD}/out/${ISO}"
+          (cd out && sha256sum "${ISO}" > "${ISO}.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: iso, path: out, retention-days: 7, compression-level: 0, if-no-files-found: error }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: flk, path: dist/flk, retention-days: 7, if-no-files-found: error }
+
+  # Only this job can read the signing key. It runs nothing but the files of this repository.
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: iso, path: out }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: flk, path: dist }
+      - name: Sign
+        env:
+          FLK_SIGNING_KEY: ${{ secrets.FLK_SIGNING_KEY }}
+        run: |
+          chmod +x dist/flk
+          umask 077
+          printf '%s\n' "${FLK_SIGNING_KEY}" > "${RUNNER_TEMP}/key.pem"
+          ./app/package.sh out "${RUNNER_TEMP}/key.pem"
+          rm "${RUNNER_TEMP}/key.pem"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source installer/debian.env
+          cat > notes.md <<EOF
+          **The ISO erases the first fixed disk of the PC without asking.** It installs Ferrum Linux Kiosk on a PC with an internet connection.
+
+          Devices with app updates switched on load the signed package by themselves at night.
+
+          The ISO contains the Debian ${DEBIAN_VERSION} installer. Its source code is available from [Debian](https://www.debian.org/CD/http-ftp/).
+          EOF
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --title "FLK ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes out/*

@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Returns to the previous Chromium, with the logins of that time, if a new one does not work.
+#
+# /data/flk/debs/<version>/   packages of the installed and of the previous version
+# /data/flk/browser/trial     "<new version> <old version>" until the new one has shown something
+# /data/flk/browser/profile   copy of the profile from before the update, without its caches
+# /data/flk/browser/blocked   version that did not work
+set -euo pipefail
+
+DATA="${FLK_DATA:-/data}"
+RUN_DIR="${FLK_RUN_DIR:-/run}"
+DEBS="${DATA}/flk/debs"
+OWN="${DATA}/flk/browser"
+STATE="${DATA}/state"
+PROFILE="${DATA}/kiosk/chromium"
+if [[ -n "${FLK_ROOT+set}" ]]; then
+  ROOT="${FLK_ROOT}"
+elif [[ "$(findmnt -no FSTYPE /)" == "overlay" ]]; then
+  ROOT="/media/root-ro"
+else
+  ROOT=""
+fi
+
+say() { echo "[flk-browser] $*" >&2; }
+write() {
+  echo "$2" > "$1.tmp"
+  sync "$1.tmp"
+  mv -f "$1.tmp" "$1"
+  sync "$(dirname "$1")"
+}
+
+# Lines such as "chromium 150.0.1-1"
+installed() {
+  # shellcheck disable=SC2016
+  dpkg-query --admindir="${ROOT}/var/lib/dpkg" -W -f '${db:Status-Status} ${Package} ${Version}\n' 'chromium*' 2>/dev/null \
+    | sed -n 's/^installed //p'
+}
+version() { installed | sed -n 's/^chromium //p'; }
+
+# Runs through flk-root-exec, which has the package lists. Debian only offers the newest version,
+# so the packages have to be fetched while they are still that.
+keep() {
+  local name number version folder wanted=()
+  version="$(version)"
+  [[ -n "${version}" ]] || return 0
+  folder="${DEBS}/${version}"
+  [[ ! -d "${folder}" ]] || return 0
+  while read -r name number; do wanted+=("${name}=${number}"); done < <(installed)
+  rm -rf "${DEBS}/new"
+  mkdir -p "${DEBS}/new"
+  (cd "${DEBS}/new" && apt-get download "${wanted[@]}")
+  sync
+  mv -T "${DEBS}/new" "${folder}"
+  sync "${DEBS}"
+}
+
+# Runs through flk-root-exec before the update: leaves out a version that did not work here.
+hold() {
+  local offered
+  [[ -f "${OWN}/blocked" ]] || return 0
+  offered="$(LC_ALL=C apt-cache policy chromium | sed -n 's/^ *Candidate: //p')"
+  # shellcheck disable=SC2046
+  if [[ "${offered}" == "$(cat "${OWN}/blocked")" ]]; then
+    apt-mark hold $(installed | cut -d ' ' -f 1)
+  else
+    apt-mark unhold $(installed | cut -d ' ' -f 1)
+    rm -f "${OWN}/blocked"
+  fi
+}
+
+# After an update from version $1 and before the restart that brings the new browser.
+try() {
+  local old="$1" new
+  new="$(version)"
+  mkdir -p "${OWN}"
+  if [[ -f "${OWN}/trial" ]] && read -r _ old < "${OWN}/trial" && [[ -d "${OWN}/profile" ]]; then
+    say "Version ${old} stays the one to return to."
+  else
+    old="$1"
+    systemctl stop flk-kiosk.service || true
+    rm -rf "${OWN}/profile" "${OWN}/profile.new"
+    mkdir -p "${OWN}/profile.new"
+    if [[ -d "${PROFILE}" ]] && tar -C "${PROFILE}" -cf - --exclude='*Cache' --exclude='*Cache_Data' --exclude='Singleton*' . \
+      | tar -C "${OWN}/profile.new" -xpf -; then
+      sync
+      mv -T "${OWN}/profile.new" "${OWN}/profile"
+    else
+      say "The profile could not be copied."
+      rm -rf "${OWN}/profile.new"
+    fi
+  fi
+  write "${OWN}/trial" "${new} ${old}"
+  flk-root-exec "$0" keep || say "The packages of ${new} could not be kept."
+  local folder
+  for folder in "${DEBS}"/*/; do
+    folder="$(basename "${folder}")"
+    [[ "${folder}" == "${new}" || "${folder}" == "${old}" ]] || rm -rf "${DEBS:?}/${folder}"
+  done
+  say "Trying Chromium ${new}."
+}
+
+good() {
+  local new
+  [[ -f "${OWN}/trial" ]] || return 0
+  read -r new _ < "${OWN}/trial"
+  rm -rf "${OWN}/trial" "${OWN}/profile"
+  mkdir -p "${STATE}"
+  write "${STATE}/last-browser-update.txt" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  say "Chromium ${new} works."
+}
+
+reinstall() {
+  dpkg --configure -a
+  dpkg --force-confold -i "$1"/*.deb < /dev/null
+  # shellcheck disable=SC2046
+  apt-mark hold $(dpkg-deb -W --showformat='${Package}\n' "$1"/*.deb)
+}
+
+# Every step can be repeated. "trial" goes last, so that a power cut only delays the way back.
+check() {
+  local new old
+  [[ -f "${OWN}/trial" ]] || return 0
+  if [[ -f "${RUN_DIR}/flk/no-display" ]]; then
+    say "Without a display it is not known whether the new version works."
+    return 0
+  fi
+  read -r new old < "${OWN}/trial"
+  if ! compgen -G "${DEBS}/${old}/*.deb" > /dev/null; then
+    say "The packages of version ${old} are missing, so version ${new} stays."
+    rm -f "${OWN}/trial"
+    return 0
+  fi
+  say "Chromium ${new} does not work, returning to ${old}."
+  systemctl stop flk-kiosk.service || true
+  write "${OWN}/blocked" "${new}"
+  if ! flk-root-exec env DEBIAN_FRONTEND=noninteractive "$0" reinstall "${DEBS}/${old}"; then
+    say "Version ${old} could not be installed. The next start tries it again."
+    systemctl start --no-block flk-kiosk.service
+    exit 1
+  fi
+  if [[ -d "${OWN}/profile" ]]; then
+    rm -rf "${PROFILE}"
+    mv -T "${OWN}/profile" "${PROFILE}"
+  fi
+  mkdir -p "${STATE}"
+  write "${STATE}/last-rollback.json" \
+    "{\"part\": \"browser\", \"version\": \"${new}\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+  sync
+  rm -f "${OWN}/trial"
+  sync "${OWN}"
+  systemctl reboot --no-block
+}
+
+case "${1:-}" in
+  version | keep | hold | good | check) "$1" ;;
+  try | reinstall) "$1" "$2" ;;
+  *)
+    echo "Usage: $0 {version|keep|hold|try <old version>|good|check}"
+    exit 1
+    ;;
+esac

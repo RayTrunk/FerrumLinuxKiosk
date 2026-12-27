@@ -24,4 +24,5 @@ pub mod status;
 pub mod telemetry;
 pub mod touch;
 pub mod tv;
+pub mod update;
 pub mod wire;

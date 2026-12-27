@@ -51,6 +51,8 @@ impl Device {
             run: self.dir.join("run"),
             policies: self.dir.join("policies"),
             systemctl: self.dir.join("systemctl").to_str().unwrap().into(),
+            good: ["app", "browser"].map(|name| self.dir.join(name).to_str().unwrap().into()).into(),
+            proof_time: Duration::from_secs(2),
             kiosk_uid,
             admin_uid,
         };
@@ -483,4 +485,43 @@ async fn the_server_controls_the_device() {
     assert_eq!(d.ask(Hello::Status).await["server"], Value::Null);
     assert_eq!(d.read("data/certs/mqtt-token.txt"), "");
     assert_eq!(api(key, "DELETE", "devices/FLK-TEST01", json!({})).await["ok"], true);
+}
+
+#[tokio::test]
+async fn a_version_proves_itself_by_showing_something() {
+    let d = Device::new("proof", CONF).await;
+    for name in ["app", "browser"] {
+        std::fs::write(
+            d.dir.join(name),
+            format!("#!/bin/sh\necho \"{name} $*\" >> {}/calls\n", d.dir.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(d.dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut session = d.session().await;
+    let status = |page_state: &str, display: bool| {
+        let display = display
+            .then(|| serde_json::from_value(json!({"name": "TV", "modes": [], "resolution": "1920x1080", "refresh_hz": 60})).unwrap());
+        ToAgent::Status(Box::new(Status {
+            page_state: page_state.into(),
+            display,
+            ..Status::default()
+        }))
+    };
+    let wait = || tokio::time::sleep(Duration::from_secs(5));
+    send(&mut session.writer, &status("connecting", true)).await.unwrap();
+    wait().await;
+    assert_eq!(d.read("calls"), "", "a browser without a window proves nothing");
+    send(&mut session.writer, &status("connecting", false)).await.unwrap();
+    wait().await;
+    assert_eq!(d.read("calls"), "app good\n", "without a display only the app can be judged");
+    assert!(d.dir.join("run/no-display").exists());
+    send(&mut session.writer, &status("unreachable", true)).await.unwrap();
+    wait().await;
+    assert_eq!(
+        d.read("calls"),
+        "app good\nbrowser good\n",
+        "the page is not the fault of the version"
+    );
+    assert!(!d.dir.join("run/no-display").exists());
 }

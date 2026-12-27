@@ -6,12 +6,14 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-ExecStart=/usr/lib/flk/flk agent
+ExecStart=/usr/local/sbin/flk agent
 RuntimeDirectory=flk
 # Commands such as display_off survive a restart of the agent.
 RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5
+# A new version may have to finish copying its system files first.
+TimeoutStartSec=180
 WatchdogSec=60s
 
 [Install]

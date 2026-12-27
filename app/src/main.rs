@@ -5,7 +5,7 @@ use flk::link::Link;
 use flk::page::State;
 use flk::session::{self, Control};
 use flk::settings::Settings;
-use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, touch, wire};
+use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, touch, update, wire};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -27,11 +27,19 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        // Only the version that is ready goes to the standard output, for flk-maintenance-update.
+        Some("update") => {
+            match update::fetch_newer(&update::Options::device())? {
+                Ok(version) => println!("{version}"),
+                Err(why) => eprintln!("[flk] {why}"),
+            }
+            Ok(())
+        }
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => bail!("Usage: flk session | flk agent | flk ctl ... | flk --version"),
+        _ => bail!("Usage: flk session | flk agent | flk ctl ... | flk update | flk --version"),
     }
 }
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=FLK - Update of the FLK app only
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/flk-maintenance-update --app

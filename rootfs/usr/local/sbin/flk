@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Runs the version of FLK in use: the newest one that works, otherwise the one from the installation.
+APP="${FLK_DATA:-/data}/flk/app"
+BIN="${APP}/current/flk"
+
+if [[ "${1:-}" == "agent" && -f "${APP}/trial" ]]; then
+  # Counts the starts of a new version and gives it up after too many of them.
+  "$(dirname "$0")/flk-app" start || true
+fi
+# A damaged file must not keep the device from ever starting again.
+[[ -n "$("${BIN}" --version 2>/dev/null)" ]] || BIN="${FLK_BUILT_IN:-/usr/lib/flk/flk}"
+exec "${BIN}" "$@"

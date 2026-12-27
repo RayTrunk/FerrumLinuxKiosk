@@ -107,6 +107,8 @@ def maintenance(fake, tmp_path):
     fake.command("apt-get")
     fake.command("unattended-upgrade")
     fake.command("systemctl")
+    fake.command("flk")
+    fake.command("flk-browser")
 
     def run(daily_reboot, window=("", ""), **env):
         conf = tmp_path / "flk.conf"

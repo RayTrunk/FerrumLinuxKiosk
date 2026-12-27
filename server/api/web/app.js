@@ -149,11 +149,20 @@ const TABS = {
       + [[t('Geräte-ID', 'Device ID'), d.id], [t('IP-Adresse', 'IP address'), d.state?.ip ?? t('unbekannt', 'unknown')], ['FLK', d.state?.app_version ?? t('unbekannt', 'unknown')], ['Chromium', (d.state?.browser_version ?? t('unbekannt', 'unknown')).replace('Chromium ', '')]].map(([a, b]) => row(a, '', `<span class="mono">${esc(b)}</span>`)).join('')
       + row(t('Sprache am Gerät', 'Language on the device'), '', seg('language', settings(d).language, t('Sprache am Gerät', 'Language on the device'), [['en', 'English'], ['de', 'Deutsch']]))
       + row('Updates', update && !isNaN(update) ? t('Zuletzt ', 'Last ') + moment(+update) : t('Sonst jede Nacht um 3 Uhr', 'Otherwise every night at 3'), btn('update', t('Jetzt installieren', 'Install now'), '', off))
+      + takenBack(d.state?.last_rollback)
       + row(t('PIN für die Einstellungen am Gerät', 'PIN for the settings on the device'), d.state?.settings_pin_set ? t('Eine vergessene PIN einfach neu festlegen.', 'If the PIN is forgotten, set a new one.') : t('Noch keine festgelegt.', 'None has been set yet.'), btn('pin', t('PIN festlegen', 'Set PIN'), '', off))
       + row(t('Protokoll', 'Log'), t('Für die Fehlersuche', 'For finding problems'), btn('log', t('Anzeigen', 'Show'), '', off))
       + row(t('Gerät entfernen', 'Remove the device'), t('Es zeigt seine Seite weiter, lässt sich aber nicht mehr von hier steuern.', 'It keeps showing its page but cannot be controlled from here any more.'), btn('remove', t('Entfernen', 'Remove')));
   }],
 };
+
+// An update that did not work and was taken back by the device.
+function takenBack(rollback) {
+  const at = typeof rollback?.at === 'string' ? new Date(rollback.at) : NaN;
+  if (isNaN(at)) return '';
+  const what = `${rollback.part === 'browser' ? 'Chromium' : 'FLK'} ${esc(String(rollback.version).slice(0, 30))}`;
+  return row(t('Zurückgenommenes Update', 'Update taken back'), t(`${what} lief auf diesem Gerät nicht, ${moment(+at)}`, `${what} did not work on this device, ${moment(+at)}`), '');
+}
 
 /* --- Views --- */
 

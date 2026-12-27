@@ -22,6 +22,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
 const TICK: Duration = Duration::from_secs(1);
+/// A new version of the app or the browser has proven itself after this time.
+const PROOF_TIME: Duration = Duration::from_secs(120);
 const REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a command may take until its sender gets an answer.
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -39,6 +41,9 @@ pub struct Options {
     /// Folder for policies of Chromium.
     pub policies: PathBuf,
     pub systemctl: String,
+    /// Scripts that are told that the new version works.
+    pub good: Vec<String>,
+    pub proof_time: Duration,
     /// The user that may act as the session.
     pub kiosk_uid: u32,
     /// The user that may give commands.
@@ -57,6 +62,8 @@ impl Options {
             run: "/run/flk".into(),
             policies: "/etc/chromium/policies/managed".into(),
             systemctl: "systemctl".into(),
+            good: ["flk-app", "flk-browser"].map(|name| format!("/usr/local/sbin/{name}")).into(),
+            proof_time: PROOF_TIME,
             kiosk_uid: uid.unwrap_or(0),
             admin_uid: 0,
         }
@@ -104,6 +111,9 @@ struct Agent {
     unlocked: Option<Instant>,
     /// What applies again if nobody confirms the new settings.
     trial: Option<(Core, Instant)>,
+    /// Since when the app and the browser have been working without a break.
+    works_since: [Option<Instant>; 2],
+    proven: [bool; 2],
     broker: Option<mqtt::Broker>,
     events: mpsc::Sender<Event>,
     sampler: Sampler,
@@ -131,6 +141,7 @@ pub async fn run(options: Options) -> Result<()> {
                     agent.end_trial(false);
                 }
                 agent.refresh();
+                agent.prove();
                 notify("WATCHDOG=1");
             }
             _ = report.tick() => agent.report(),
@@ -236,6 +247,8 @@ impl Agent {
             pin,
             unlocked: None,
             trial: None,
+            works_since: [None; 2],
+            proven: [false; 2],
             broker: None,
             events,
             sampler: Sampler::default(),
@@ -262,6 +275,41 @@ impl Agent {
             let text = serde_json::to_string(&self.core.overrides).unwrap_or_default();
             if let Err(error) = replace_file(&self.options.run.join("overrides.json"), &text) {
                 eprintln!("[flk] Saving the command: {error:#}");
+            }
+        }
+    }
+
+    /// Notices when a new version has been working for a while, see flk-app and flk-browser.
+    fn prove(&mut self) {
+        let status = self.status.borrow().clone();
+        let no_display = status.as_ref().is_some_and(|s| s.display.is_none());
+        let shows = status
+            .as_ref()
+            .is_some_and(|s| !["", "connecting"].contains(&s.page_state.as_str()));
+        // Cog has no session that reports. Without a display the browser does not start at all.
+        let app = self.core.config().engine == Engine::Cog || shows || no_display;
+        let flag = self.options.run.join("no-display");
+        if no_display != flag.exists() {
+            let _ = if no_display {
+                std::fs::write(flag, "")
+            } else {
+                std::fs::remove_file(flag)
+            };
+        }
+        for (i, works) in [app, shows].into_iter().enumerate() {
+            let since = &mut self.works_since[i];
+            *since = works.then(|| since.unwrap_or_else(Instant::now));
+            if !self.proven[i] && since.is_some_and(|s| s.elapsed() >= self.options.proof_time) {
+                self.proven[i] = true;
+                let run = tokio::process::Command::new(&self.options.good[i])
+                    .arg("good")
+                    .stdin(Stdio::null())
+                    .status();
+                tokio::spawn(async move {
+                    if let Err(error) = run.await {
+                        eprintln!("[flk] Confirming the version: {error}");
+                    }
+                });
             }
         }
     }
@@ -628,6 +676,10 @@ impl Agent {
                 systemctl(tool, &["start", "--no-block", "flk-maintenance.service"]).await?;
                 Ok("maintenance update triggered".into())
             }),
+            Command::UpdateApp => Box::pin(async {
+                systemctl(tool, &["start", "--no-block", "flk-app-update.service"]).await?;
+                Ok("app update triggered".into())
+            }),
             Command::Reboot => {
                 tokio::spawn(async {
                     // Leaves time for the answer.
@@ -685,7 +737,9 @@ impl Agent {
         let status = self.status.borrow().clone();
         let running = status.is_some();
         let text = |key: &str, default: &str| self.core.values.get(key).cloned().unwrap_or(default.into());
-        let last_update = std::fs::read_to_string(self.options.data.join("state/last-update.txt")).ok();
+        let state_file = |name: &str| std::fs::read_to_string(self.options.data.join("state").join(name)).ok();
+        let date = |name: &str| state_file(name).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let rollback: Option<Value> = state_file("last-rollback.json").and_then(|t| serde_json::from_str(&t).ok());
         let display = status.as_ref().and_then(|s| s.display.clone());
         let mut state = self.sampler.sample(&self.options.data);
         let more = json!({
@@ -700,7 +754,10 @@ impl Agent {
             "display_power": if self.display_on == Some(false) { "off" } else { "on" },
             // Cog has no session that reports, so for it only the service counts.
             "kiosk_service_active": running || config.engine == Engine::Cog && service_runs(),
-            "last_update": last_update.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            "last_update": date("last-update.txt"),
+            "last_app_update": date("last-app-update.txt"),
+            "last_browser_update": date("last-browser-update.txt"),
+            "last_rollback": rollback,
             "app_version": env!("CARGO_PKG_VERSION"),
             "engine": config.engine.name(),
             "volume": config.volume,

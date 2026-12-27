@@ -313,6 +313,21 @@ def test_every_command_reaches_the_device(page, devices):
     page.sees("Name gespeichert.")
 
 
+def test_an_update_that_was_taken_back_is_shown(page, devices):
+    device = devices[0]
+    open_tab(page, device, "device")
+    page.js("document.activeElement.blur()")  # the page does not change while somebody types a name
+    device.state["last_rollback"] = {"part": "browser", "version": "150.0<img src=x onerror='window.hacked=1'>", "at": "2026-12-26T03:07:00Z"}
+    device.report()
+    page.sees("Zurückgenommenes Update")
+    page.sees("Chromium 150.0<img")
+    assert page.js("return window.hacked") is None
+    for nonsense in ("x", {"at": "never"}, {"at": None}, None):
+        device.state["last_rollback"] = nonsense
+        device.report()
+        until(lambda: "Zurückgenommenes Update" not in page.text())
+
+
 def test_an_offline_device_says_so_and_catches_up(page, devices):
     device = devices[1]
     open_tab(page, device, "sound")

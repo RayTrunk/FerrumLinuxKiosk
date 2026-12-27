@@ -258,9 +258,15 @@ async fn browser(options: &mut Options, control: &mut mpsc::Receiver<Control>) -
                 Some(Control::Quit) | None => Some(End::Quit),
             },
         };
+        // Without a window nothing is on screen yet, whatever is meant to be there.
+        let shown = if session.main.is_some() {
+            &session.page.state
+        } else {
+            &State::Connecting
+        };
         session.options.state.send_if_modified(|state| {
-            let new = *state != session.page.state;
-            state.clone_from(&session.page.state);
+            let new = state != shown;
+            state.clone_from(shown);
             new
         });
         if let Some(end) = end {

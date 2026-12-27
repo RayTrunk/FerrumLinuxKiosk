@@ -1,0 +1,9 @@
+[Unit]
+Description=FLK - Check of an update some minutes after its first start
+
+[Timer]
+OnActiveSec=6min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

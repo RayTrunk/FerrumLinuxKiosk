@@ -26,22 +26,8 @@ echo "[FLK] Starting Ferrum Linux Kiosk installation..."
 if [[ "${FROM_INSTALLER}" -eq 0 ]]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends \
-    sudo curl jq ca-certificates chrony \
-    unattended-upgrades apt-listchanges \
-    chromium chromium-sandbox sway vainfo wireplumber \
-    cog \
-    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-    gstreamer1.0-libav gstreamer1.0-vaapi \
-    mesa-va-drivers intel-media-va-driver libgl1-mesa-dri \
-    alsa-utils pipewire-audio \
-    weston wvkbd \
-    plymouth plymouth-themes librsvg2-bin \
-    fonts-b612 fonts-dejavu-core fonts-noto-color-emoji \
-    python3 \
-    ddcutil v4l-utils smartmontools zram-tools \
-    network-manager wpasupplicant \
-    watchdog
+  mapfile -t packages < "${REPO_ROOT}/rootfs/usr/share/flk/packages"
+  apt-get install -y --no-install-recommends "${packages[@]}"
 fi
 
 # 2. Dedicated unprivileged kiosk user (no sudo!)
@@ -57,10 +43,12 @@ chmod 700 /data/certs
 # 4. Copy rootfs overlay files
 # Drop the symlink first, cp would write the defaults through it into /data/config.
 rm -f /etc/flk/flk.conf
+# This was a link to the program, which cp would overwrite.
+rm -f /usr/local/sbin/flk
 # Keep owner and mode of the existing system directories.
 cp -R --no-preserve=mode,ownership "${REPO_ROOT}/rootfs/etc/." /etc/
 cp -R --no-preserve=mode,ownership "${REPO_ROOT}/rootfs/usr/." /usr/
-chmod +x /usr/local/sbin/flk-*
+chmod +x /usr/local/sbin/flk /usr/local/sbin/flk-*
 
 # 5. Copy default config into persistent /data/config (do not overwrite existing)
 if [[ ! -f /data/config/flk.conf ]]; then
@@ -71,7 +59,8 @@ ln -sf /data/config/flk.conf /etc/flk/flk.conf
 
 # 6. Install the flk program
 install -Dm755 "${REPO_ROOT}/dist/flk" /usr/lib/flk/flk
-ln -sf /usr/lib/flk/flk /usr/local/sbin/flk
+# Versions from earlier updates may be older than this one.
+rm -rf /data/flk/app
 # Parts of older versions that flk replaces
 rm -rf /opt/flk-agent /usr/local/sbin/flk-display-ctl
 
@@ -109,16 +98,13 @@ fi
 
 # 11. Enable FLK services & nightly security update timer
 systemctl daemon-reload
-systemctl enable \
-  flk-identity.service \
-  flk-kiosk.service \
-  flk-agent.service \
-  flk-maintenance.timer \
-  flk-rescue-check.service \
-  chrony.service \
-  NetworkManager.service
+mapfile -t units < /usr/share/flk/units
+systemctl enable "${units[@]}"
 # flk-maintenance replaces these. With the overlay they would only fill the RAM.
 systemctl mask apt-daily.timer apt-daily-upgrade.timer
+
+# Lets the first update of the browser be taken back
+/usr/local/sbin/flk-browser keep || echo "[FLK] Warning: the packages of Chromium could not be kept."
 
 # 12. Optional Read-Only RootFS with OverlayFS initramfs hook
 if [[ "${ENABLE_RO}" -eq 1 ]]; then

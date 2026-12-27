@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Switches to a new version of FLK, and back to the previous one if the new one does not work.
+#
+# /data/flk/app/<version>/   program "flk" and folder "system" with files for the root filesystem
+# /data/flk/app/current      link to the version in use. Without it the one from the installation runs.
+# /data/flk/app/previous     link to the version before it
+# /data/flk/app/trial        "<version> <starts>" until the new version has proven itself
+# /data/flk/app/blocked      versions that did not work
+set -euo pipefail
+
+DATA="${FLK_DATA:-/data}"
+RUN_DIR="${FLK_RUN_DIR:-/run}"
+APP="${DATA}/flk/app"
+STATE="${DATA}/state"
+MAX_STARTS=3
+if [[ -n "${FLK_ROOT+set}" ]]; then
+  ROOT="${FLK_ROOT}"
+elif [[ "$(findmnt -no FSTYPE /)" == "overlay" ]]; then
+  ROOT="/media/root-ro"
+else
+  ROOT=""
+fi
+# In the copy steps / is the persistent root filesystem, see flk-root-exec. Only tests change it.
+TARGET="${FLK_TARGET:-}"
+
+say() { echo "[flk-app] $*" >&2; }
+
+# Replaces a file completely or not at all, also during a power cut.
+write() {
+  echo "$2" > "$1.tmp"
+  sync "$1.tmp"
+  mv -f "$1.tmp" "$1"
+  sync "$(dirname "$1")"
+}
+
+link() {
+  ln -sfn "$1" "$2.tmp"
+  mv -fT "$2.tmp" "$2"
+}
+
+version_of() { readlink "${APP}/$1" 2>/dev/null || true; }
+
+record_rollback() {
+  mkdir -p "${STATE}"
+  write "${STATE}/last-rollback.json" \
+    "{\"part\": \"$1\", \"version\": \"$2\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+}
+
+# Files of the version in $1 that differ from the root filesystem.
+list_changes() {
+  local file
+  [[ -d "$1/system" ]] || return 0
+  while IFS= read -r file; do
+    file="${file#./}"
+    # The settings of the device are not part of an update.
+    [[ "${file}" != "etc/flk/flk.conf" ]] || continue
+    if [[ -L "${ROOT}/${file}" ]] || ! cmp -s "$1/system/${file}" "${ROOT}/${file}"; then
+      echo "${file}"
+    fi
+  done < <(cd "$1/system" && find . -type f | sort)
+}
+
+back_up() {
+  local file
+  rm -rf "$1/backup"
+  mkdir -p "$1/backup"
+  while IFS= read -r file; do
+    if [[ -e "${ROOT}/${file}" || -L "${ROOT}/${file}" ]]; then
+      mkdir -p "$1/backup/$(dirname "${file}")"
+      cp -a "${ROOT}/${file}" "$1/backup/${file}"
+    fi
+  done < "$1/changes"
+}
+
+copy_in() {
+  local file mode units
+  while IFS= read -r file; do
+    mode=644
+    [[ "${file}" != usr/local/sbin/* ]] || mode=755
+    mkdir -p "${TARGET}/$(dirname "${file}")"
+    install -m "${mode}" "$1/system/${file}" "${TARGET}/${file}.flk-new"
+    sync "${TARGET}/${file}.flk-new"
+    mv -fT "${TARGET}/${file}.flk-new" "${TARGET}/${file}"
+  done < "$1/changes"
+  if [[ -f "$1/system/usr/share/flk/units" ]]; then
+    mapfile -t units < "$1/system/usr/share/flk/units"
+    systemctl enable "${units[@]}"
+  fi
+  sync
+}
+
+copy_back() {
+  local file
+  while IFS= read -r file; do
+    if [[ -e "$1/backup/${file}" || -L "$1/backup/${file}" ]]; then
+      cp -aT "$1/backup/${file}" "${TARGET}/${file}.flk-new"
+      mv -fT "${TARGET}/${file}.flk-new" "${TARGET}/${file}"
+    else
+      rm -f "${TARGET}/${file}"
+    fi
+  done < "$1/changes"
+  sync
+}
+
+install_packages() {
+  local list="$1/system/usr/share/flk/packages" package missing=()
+  [[ -f "${list}" ]] || return 0
+  while IFS= read -r package; do
+    [[ -n "${package}" ]] || continue
+    # shellcheck disable=SC2016
+    dpkg-query --admindir="${ROOT}/var/lib/dpkg" -W -f '${Status}\n' "${package}" 2>/dev/null \
+      | grep -q ' installed$' || missing+=("${package}")
+  done < "${list}"
+  [[ "${#missing[@]}" -gt 0 ]] || return 0
+  say "Installing packages: ${missing[*]}"
+  touch "${RUN_DIR}/flk-packages-changed"
+  flk-root-exec env DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends "${missing[@]}"
+}
+
+# "applying" stays until everything is copied, so that the next start notices an interruption.
+apply_system() {
+  flk-root-exec "$0" copy-in "$1"
+  rm -f "$1/applying"
+  sync "$1"
+}
+
+activate() {
+  local version="$1" new="${APP}/$1" old
+  [[ -x "${new}/flk" ]] || { say "Version ${version} is not there."; exit 1; }
+  [[ ! -f "${APP}/trial" ]] || { say "Another version is still being tried."; exit 1; }
+  install_packages "${new}"
+  list_changes "${new}" > "${new}/changes"
+  if [[ -s "${new}/changes" ]]; then
+    back_up "${new}"
+    touch "${new}/applying"
+  fi
+  sync
+  old="$(version_of current)"
+  if [[ -n "${old}" ]]; then link "${old}" "${APP}/previous"; else rm -f "${APP}/previous"; fi
+  write "${APP}/trial" "${version} 0"
+  link "${version}" "${APP}/current"
+  sync "${APP}"
+  say "Trying version ${version}."
+  if [[ -f "${new}/applying" ]]; then
+    touch "${RUN_DIR}/flk-packages-changed"
+    apply_system "${new}"
+  fi
+}
+
+# Every step can be repeated. "trial" goes last, so that a power cut only delays the way back.
+roll_back() {
+  local bad="$1" old restored=0
+  say "Version ${bad} does not work, returning to the previous one."
+  if [[ -s "${APP}/${bad}/changes" && -d "${APP}/${bad}/backup" ]]; then
+    flk-root-exec "$0" copy-back "${APP}/${bad}"
+    restored=1
+  fi
+  grep -qxF "${bad}" "${APP}/blocked" 2>/dev/null || echo "${bad}" >> "${APP}/blocked"
+  record_rollback app "${bad}"
+  sync
+  old="$(version_of previous)"
+  if [[ -n "${old}" && "${old}" != "${bad}" ]]; then
+    link "${old}" "${APP}/current"
+  else
+    rm -f "${APP}/current"
+  fi
+  sync "${APP}"
+  rm -f "${APP}/trial"
+  sync "${APP}"
+  # The overlay must not keep running on a changed lower layer.
+  if [[ "${restored}" -eq 1 ]]; then systemctl reboot --no-block; fi
+}
+
+# Sets VERSION and STARTS. False if no version is being tried.
+read_trial() {
+  [[ -f "${APP}/trial" ]] || return 1
+  read -r VERSION STARTS < "${APP}/trial" || true
+  [[ "${STARTS:-}" =~ ^[0-9]+$ ]] || STARTS="${MAX_STARTS}"
+  if [[ -z "${VERSION:-}" || "$(version_of current)" != "${VERSION}" ]]; then
+    # The power went out just before the switch or just after the way back.
+    rm -f "${APP}/trial"
+    return 1
+  fi
+}
+
+start() {
+  read_trial || return 0
+  if [[ "${STARTS}" -ge "${MAX_STARTS}" ]]; then
+    roll_back "${VERSION}"
+    systemctl restart --no-block flk-kiosk.service
+    return 0
+  fi
+  write "${APP}/trial" "${VERSION} $((STARTS + 1))"
+  if [[ -f "${APP}/${VERSION}/applying" ]]; then
+    say "Finishing the interrupted update."
+    apply_system "${APP}/${VERSION}"
+    systemctl reboot --no-block
+  fi
+}
+
+good() {
+  local version folder
+  read_trial || return 0
+  version="${VERSION}"
+  rm -f "${APP}/trial"
+  mkdir -p "${STATE}"
+  write "${STATE}/last-app-update.txt" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  say "Version ${version} works."
+  rm -rf "${APP:?}/${version}/backup"
+  for folder in "${APP}"/*.*.*/; do
+    folder="$(basename "${folder}")"
+    if [[ "${folder}" != "${version}" && "${folder}" != "$(version_of previous)" ]]; then
+      rm -rf "${APP:?}/${folder}"
+    fi
+  done
+}
+
+case "${1:-}" in
+  # These two run through flk-root-exec.
+  copy-in) copy_in "$2" ;;
+  copy-back) copy_back "$2" ;;
+  activate | start | check | good)
+    mkdir -p "${APP}"
+    exec 8>"${RUN_DIR}/flk-app.lock"
+    flock -w 60 8
+    case "$1" in
+      activate) activate "$2" ;;
+      start) start ;;
+      good) good ;;
+      check)
+        # Runs some minutes after the start. By then a version that works has said so.
+        if read_trial; then
+          roll_back "${VERSION}"
+          systemctl restart --no-block flk-agent.service flk-kiosk.service
+        fi
+        ;;
+    esac
+    ;;
+  *)
+    echo "Usage: $0 {activate <version>|start|check|good}"
+    exit 1
+    ;;
+esac

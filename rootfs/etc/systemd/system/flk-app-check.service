@@ -1,0 +1,8 @@
+[Unit]
+Description=FLK - Return to the previous version if an update does not work
+
+[Service]
+Type=oneshot
+# Not while packages are being installed.
+ExecStart=/usr/bin/flock /run/flk-maintenance.lock /usr/local/sbin/flk-app check
+ExecStart=/usr/bin/flock /run/flk-maintenance.lock /usr/local/sbin/flk-browser check

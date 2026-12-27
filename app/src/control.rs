@@ -16,6 +16,7 @@ pub enum Command {
     RestartBrowser,
     Identify(u64),
     Update,
+    UpdateApp,
     Logs,
     Ping,
     Reboot,
@@ -47,6 +48,7 @@ impl Command {
             "update_now" => match &message["scope"] {
                 Value::Null => Self::Update,
                 scope if scope == "system" || scope == "browser" => Self::Update,
+                scope if scope == "app" => Self::UpdateApp,
                 scope => return Err(format!("unknown scope: {scope}")),
             },
             "logs" => Self::Logs,
@@ -338,12 +340,13 @@ mod tests {
         assert_eq!(parse(json!({"action": "volume_up", "step": 10})), Ok(Command::VolumeBy(10)));
         assert_eq!(parse(json!({"action": "identify"})), Ok(Command::Identify(30)));
         assert_eq!(parse(json!({"action": "update_now", "scope": "browser"})), Ok(Command::Update));
+        assert_eq!(parse(json!({"action": "update_now", "scope": "app"})), Ok(Command::UpdateApp));
         for wrong in [
             json!({"action": "set_volume"}),
             json!({"action": "set_volume", "value": 101}),
             json!({"action": "volume_up", "step": 0}),
             json!({"action": "identify", "seconds": "x"}),
-            json!({"action": "update_now", "scope": "app"}),
+            json!({"action": "update_now", "scope": "other"}),
             json!({"action": "rm -rf /"}),
             json!({"action": 1}),
             json!({"action": "set_pin", "pin": 1234}),

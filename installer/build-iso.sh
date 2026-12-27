@@ -32,6 +32,8 @@ echo "[FLK] Embedding FLK payload..."
 mkdir -p "${WORK_DIR}/iso/flk-payload"
 rsync -a \
   --exclude '.git' \
+  --exclude '.github' \
+  --exclude 'docs' \
   --exclude 'server' \
   --exclude 'app' \
   --exclude 'tests' \

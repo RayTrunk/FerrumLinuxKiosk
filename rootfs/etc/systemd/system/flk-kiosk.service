@@ -1,5 +1,5 @@
 [Unit]
-Description=FLK - Ferrum Linux Kiosk Display Service (Cog / WPE WebKit)
+Description=FLK - Ferrum Linux Kiosk Display Service
 After=flk-identity.service network-online.target sound.target plymouth-quit.service systemd-user-sessions.service getty@tty1.service
 Wants=network-online.target
 Conflicts=getty@tty1.service

@@ -1,0 +1,38 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
+        working-directory: app
+      - run: cargo test --lib --test agent
+        working-directory: app
+      - run: ./tests/browser.sh
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The same packages as on a device.
+    container:
+      image: debian:trixie
+      options: --shm-size=1g
+    steps:
+      - run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates python3-pytest python3-paho-mqtt python3-fastapi \
+            python3-httpx python3-uvicorn python3-spake2 python3-cryptography mosquitto shellcheck curl \
+            chromium chromium-driver python3-selenium python3-pil
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 -m pytest -q tests
