@@ -1,0 +1,3 @@
+#!/bin/sh
+# A cable that is pulled out for some minutes must not end the installation.
+echo 'Acquire::Retries "40";' > /target/etc/apt/apt.conf.d/00flk-installer

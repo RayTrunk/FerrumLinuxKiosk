@@ -1,6 +1,6 @@
 # FLK rebuild: Chromium and one Rust binary
 
-Status: approved by the owner on 2026-12-24. Phases 1 to 5 are done. Phase 6 is open, and so are the checks with a real touchscreen and the 7-day test.
+Status: approved by the owner on 2026-12-24. All phases are built. Still open are an installation with the new screens on real hardware, the checks with a real touchscreen and the 7-day test.
 
 ## 1. Why
 
@@ -291,7 +291,7 @@ The installer appears as Ferrum Linux Kiosk from the first picture on and does n
 | [Finished](installer/inst-4-done.png) | Device ID and address, restarts when the stick is removed. |
 | [Error](installer/inst-5-error.png) | Says what is missing and what to do. |
 
-- The start menu is a GRUB theme. The other screens are drawn by `flk` while the Debian installer works unseen. This has to be proven first. Otherwise the graphical Debian installer with logo and colors of FLK is used.
+- The start menu is a GRUB theme. The other screens are drawn by `flk` while the Debian installer works unseen. *Proven in QEMU with UEFI and BIOS. The start menu is written before the kiosk is set up, so these two steps changed places.*
 - An ISO without the question, for many devices, is a separate file with a clear name.
 - GRUB, the boot entry and the text console of the installed device also say Ferrum Linux Kiosk.
 

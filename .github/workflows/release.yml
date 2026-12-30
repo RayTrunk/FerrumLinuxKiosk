@@ -26,10 +26,10 @@ jobs:
             echo "::error::The tag ${GITHUB_REF_NAME} does not match version ${version} in app/Cargo.toml"
             exit 1
           fi
-          echo "ISO=flk-${version}-installer-ERASES-THE-DISK.iso" >> "${GITHUB_ENV}"
+          echo "ISO=flk-${version}-installer.iso" >> "${GITHUB_ENV}"
       - name: Build the ISO
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xorriso cpio rsync
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorriso cpio rsync grub-common
           source installer/debian.env
           name="debian-${DEBIAN_VERSION}-amd64-netinst.iso"
           for folder in "debian-cd/${DEBIAN_VERSION}" "cdimage/archive/${DEBIAN_VERSION}"; do
@@ -75,7 +75,7 @@ jobs:
         run: |
           source installer/debian.env
           cat > notes.md <<EOF
-          **The ISO erases the first fixed disk of the PC without asking.** It installs Ferrum Linux Kiosk on a PC with an internet connection.
+          The ISO installs Ferrum Linux Kiosk on a PC with an internet connection. **The installation erases the disk of the PC.** It names the disk and asks before it starts.
 
           Devices with app updates switched on load the signed package by themselves at night.
 

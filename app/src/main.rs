@@ -5,7 +5,7 @@ use flk::link::Link;
 use flk::page::State;
 use flk::session::{self, Control};
 use flk::settings::Settings;
-use flk::{agent, codecs, ctl, net, osk, osk_window, outputs, touch, update, wire};
+use flk::{agent, codecs, ctl, installer, net, osk, osk_window, outputs, touch, update, wire};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -35,6 +35,8 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        // Only on the USB stick
+        Some("installer") => installer::run(&args[1..]),
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())

@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod canvas;
 pub mod cdp;
 pub mod codecs;
 pub mod config;
@@ -6,6 +7,7 @@ pub mod control;
 pub mod cookies;
 pub mod ctl;
 pub mod hardware;
+pub mod installer;
 pub mod link;
 pub mod mqtt;
 pub mod net;

@@ -1,0 +1,68 @@
+# The start menu of the USB stick. The fonts are made by build-iso.sh.
+title-text: ""
+desktop-color: "#0B0F14"
+terminal-font: "FLK Regular 20"
+
++ image {
+  left = 5%
+  top = 50%-175
+  width = 266
+  height = 350
+  file = "logo.png"
+}
+
++ label {
+  left = 35%
+  top = 50%-190
+  width = 60%
+  text = "What should this device do?"
+  font = "FLK Bold 40"
+  color = "#F8FAFC"
+}
+
++ boot_menu {
+  left = 35%-20
+  top = 50%-105
+  width = 60%+40
+  height = 150
+  item_font = "FLK Regular 26"
+  selected_item_font = "FLK Bold 26"
+  item_color = "#A9B7C9"
+  selected_item_color = "#0B0F14"
+  selected_item_pixmap_style = "selected_*.png"
+  item_height = 64
+  item_padding = 20
+  item_spacing = 4
+  scrollbar = false
+}
+
++ label {
+  id = "__timeout__"
+  left = 35%
+  top = 50%+70
+  width = 60%
+  text = "Starts from the disk in %d seconds"
+  font = "FLK Regular 20"
+  color = "#A9B7C9"
+}
+
++ progress_bar {
+  id = "__timeout__"
+  left = 35%
+  top = 50%+108
+  width = 60%
+  height = 8
+  show_text = false
+  fg_color = "#A9B7C9"
+  bg_color = "#202A36"
+  border_color = "#202A36"
+}
+
++ label {
+  left = 35%
+  top = 100%-80
+  width = 60%
+  text = "Up, Down: Select      Enter: Confirm"
+  font = "FLK Regular 20"
+  color = "#A9B7C9"
+}

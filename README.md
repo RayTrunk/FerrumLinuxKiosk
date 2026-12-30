@@ -32,23 +32,25 @@ The screens show example content.
 
 ## Status
 
-FLK is at version 0.5.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI and BIOS.
+FLK is at version 0.5.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI, Secure Boot and BIOS.
 
-Not tested on real hardware yet: touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation. The new installer screens are planned, see the [plan](docs/plans/2026-12-24-chromium-rust.md).
+Not tested on real hardware yet: the screens of the USB installer, touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation.
 
 ## Installation
 
 ### 1. Install from a USB stick
-Download the ISO from the [latest release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases/latest), write it to a USB stick and start the PC from it. The installation needs an internet connection and asks no questions.
+Download the ISO from the [latest release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases/latest), write it to a USB stick and start the PC from it. The installation needs a network cable with internet access and takes a few minutes.
 
-**The ISO wipes the first fixed disk without asking.** Removable media and the installation stick itself are skipped.
+- The start menu goes on with the disk after 30 seconds. A forgotten stick deletes nothing.
+- "Install Ferrum Linux Kiosk" shows the disk and what is on it. **"Erase and install" deletes everything on that disk.** "Cancel" is selected and changes nothing.
+- The stick itself, removable media and disks under 16 GB are not offered. With several disks, "Other disk" shows the next one.
+- At the end, remove the stick. The device restarts and shows its ID and address.
 
 To change the defaults, build the ISO yourself on Linux:
 ```bash
 # Once: https://rustup.rs and rustup target add x86_64-unknown-linux-musl
 ./app/build.sh
-sudo apt install -y xorriso cpio gzip rsync
-chmod +x installer/build-iso.sh installer/install.sh
+sudo apt install -y xorriso cpio gzip rsync grub-common
 ./installer/build-iso.sh /path/to/debian-13-netinst-amd64.iso
 ```
 Before a production build:
@@ -56,7 +58,9 @@ Before a production build:
 - Sound is off by default. Set `MUTED="false"` there to switch it on.
 - Replace the placeholder `!LOCKED!` in `installer/preseed.cfg` with a real SHA-512 hash (`mkpasswd -m sha-512`).
 
-The installer uses German regional settings (locale, keyboard, time zone Europe/Berlin). Change them in `installer/preseed.cfg` if needed.
+The installed system uses English, a US keyboard and the time zone Europe/Berlin. Change them in `installer/preseed.cfg` if needed.
+
+For many devices, `./installer/build-iso.sh --unattended <Debian ISO>` builds an ISO that installs without a question. **It erases the first built-in disk of every PC that starts from it**, so its name says so and it is not part of the releases.
 
 ### 2. Or install directly on an existing minimal Debian 13
 ```bash
@@ -125,7 +129,7 @@ FLK_TEST_SERVER=<directory> cargo test --test agent server     # in app/, with a
 ## Try it in QEMU on Windows
 Needs PowerShell 7.3, QEMU for Windows and, for the test server, Docker in WSL Debian:
 ```powershell
-.\tests\vm.ps1 install     # once, needs the ISO from step 1
+.\tests\vm.ps1 install     # once, needs the ISO from step 1 as flk-installer.iso. Press Enter at the end.
 .\tests\vm.ps1 run
 .\tests\box.ps1 server     # second terminal, stays open
 .\tests\box.ps1 connect    # third terminal, once
@@ -228,8 +232,10 @@ ferrum-linux-kiosk/
 ├── assets/
 │   └── flk-boot-logo.svg             # 16:9 vector boot logo (FLK)
 ├── installer/
-│   ├── preseed.cfg                   # Fully automated Debian 13 preseed
-│   ├── build-iso.sh                  # Builds the bootable auto-install ISO (BIOS & UEFI)
+│   ├── preseed.cfg                   # Answers for the Debian installer behind the screens
+│   ├── grub.cfg, theme/              # Start menu of the USB stick
+│   ├── initrd/                       # Additions to the Debian installer
+│   ├── build-iso.sh                  # Builds the USB installer (BIOS and UEFI)
 │   └── install.sh                    # Idempotent installer (also runs directly on Debian 13)
 ├── rootfs/
 │   ├── etc/flk/flk.conf              # Central kiosk configuration (persistent in /data/config)

@@ -1,8 +1,8 @@
 //! The on-screen keyboard: which keys there are, where they are and what they look like. No I/O.
+use crate::canvas::{width, Canvas, BOLD, REGULAR};
 use crate::config::OskLayout;
 use crate::status::Lang;
-use fontdue::{Font, FontSettings};
-use std::sync::LazyLock;
+use fontdue::Font;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -314,10 +314,7 @@ impl Board {
         const GROUND: u32 = 0xFF0B0F14;
         const SPARK: u32 = 0xFF38BDF8;
         const ON_SPARK: u32 = 0xFF06121B;
-        let mut canvas = Canvas {
-            width: self.width as usize,
-            pixels: vec![BOARD; (self.width * self.height) as usize],
-        };
+        let mut canvas = Canvas::new(self.width as usize, self.height as usize, BOARD);
         let edge = (2.0 * self.unit).max(1.0);
         let top = if self.field.above { self.height as f32 - edge } else { 0.0 };
         canvas.fill(0.0, top, self.width as f32, edge, EDGE);
@@ -339,65 +336,19 @@ impl Board {
                 (true, true) => 20.0,
             };
             let font = if cap.style == Style::Main { &BOLD } else { &REGULAR };
-            canvas.text(cap, font, size * self.unit, front);
+            label(&mut canvas, cap, font, size * self.unit, front);
         }
         canvas.pixels
     }
 }
 
-fn font(data: &[u8]) -> Font {
-    Font::from_bytes(data, FontSettings::default()).expect("the built-in font is valid")
-}
-static REGULAR: LazyLock<Font> = LazyLock::new(|| font(include_bytes!("../assets/B612-Regular.otf")));
-static BOLD: LazyLock<Font> = LazyLock::new(|| font(include_bytes!("../assets/B612-Bold.otf")));
-
-struct Canvas {
-    width: usize,
-    pixels: Vec<u32>,
-}
-
-impl Canvas {
-    fn fill(&mut self, x: f32, y: f32, width: f32, height: f32, color: u32) {
-        let (left, right) = (x.round() as usize, ((x + width).round() as usize).min(self.width));
-        for row in self
-            .pixels
-            .chunks_mut(self.width)
-            .skip(y.round() as usize)
-            .take(height.round() as usize)
-        {
-            row[left..right].fill(color);
-        }
-    }
-
-    /// Centers the label, shrinking it if the key is too narrow.
-    fn text(&mut self, cap: &Cap, font: &Font, size: f32, color: u32) {
-        let width = |size: f32| cap.label.chars().map(|c| font.metrics(c, size).advance_width).sum::<f32>();
-        let size = size * (cap.width * 0.9 / width(size).max(1.0)).min(1.0);
-        let mut x = cap.x + (cap.width - width(size)) / 2.0;
-        // Centered on capital letters, so that letters with and without tails share a line.
-        let baseline = (cap.y + (cap.height + font.metrics('H', size).height as f32) / 2.0).round() as i32;
-        for c in cap.label.chars() {
-            let (m, bitmap) = font.rasterize(c, size);
-            let (left, top) = (x.round() as i32 + m.xmin, baseline - m.ymin - m.height as i32);
-            for (i, coverage) in bitmap.iter().enumerate().filter(|(_, c)| **c > 0) {
-                let (px, py) = (left + (i % m.width) as i32, top + (i / m.width) as i32);
-                if px >= 0 && py >= 0 && (px as usize) < self.width {
-                    if let Some(pixel) = self.pixels.get_mut(py as usize * self.width + px as usize) {
-                        *pixel = blend(*pixel, color, *coverage);
-                    }
-                }
-            }
-            x += m.advance_width;
-        }
-    }
-}
-
-fn blend(back: u32, front: u32, coverage: u8) -> u32 {
-    let mix = |shift: u32| {
-        let (b, f, c) = (back >> shift & 255, front >> shift & 255, u32::from(coverage));
-        ((b * (255 - c) + f * c) / 255) << shift
-    };
-    0xFF00_0000 | mix(16) | mix(8) | mix(0)
+/// Centers the label, shrinking it if the key is too narrow.
+fn label(canvas: &mut Canvas, cap: &Cap, font: &Font, size: f32, color: u32) {
+    let size = size * (cap.width * 0.9 / width(&cap.label, font, size).max(1.0)).min(1.0);
+    let x = cap.x + (cap.width - width(&cap.label, font, size)) / 2.0;
+    // Centered on capital letters, so that letters with and without tails share a line.
+    let baseline = cap.y + (cap.height + font.metrics('H', size).height as f32) / 2.0;
+    canvas.line(&cap.label, (x, baseline), font, size, 0.0, color);
 }
 
 #[cfg(test)]

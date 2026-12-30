@@ -1,0 +1,4 @@
+#!/bin/sh
+# The last screen. The device restarts when the stick is gone, otherwise it could start from it again.
+# "95umount" removes /sys, which shows the stick, so this has to come before it.
+/usr/bin/flk installer finish || true

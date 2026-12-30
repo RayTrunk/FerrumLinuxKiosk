@@ -9,6 +9,19 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 FROM_INSTALLER=0
 ENABLE_RO=1
 
+# The entry in the boot menu of the firmware. Updates of GRUB leave it alone from now on.
+name_boot_entry() {
+  local entry disk part
+  part="$(findmnt -no SOURCE /boot/efi)"
+  disk="/dev/$(lsblk -ndo PKNAME "${part}")"
+  entry="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\? debian\b.*/\1/p' | head -1)"
+  [[ -n "${entry}" ]] || return 1
+  efibootmgr -q -c -d "${disk}" -p "$(cat "/sys/class/block/${part#/dev/}/partition")" \
+    -L "Ferrum Linux Kiosk" -l '\EFI\debian\shimx64.efi' || return 1
+  efibootmgr -q -b "${entry}" -B
+  echo 'grub-efi-amd64 grub2/update_nvram boolean false' | debconf-set-selections
+}
+
 for arg in "$@"; do
   case "${arg}" in
     --from-installer) FROM_INSTALLER=1 ;;
@@ -93,7 +106,17 @@ if [[ -f /etc/default/grub ]]; then
   if ! grep -q 'splash' /etc/default/grub; then
     sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 quiet splash loglevel=3 rd.systemd.show_status=auto vt.global_cursor_default=0"/' /etc/default/grub
   fi
+  # The packages of GRUB need the original name to find their files, only the menu gets the new one.
+  if ! grep -q 'Ferrum Linux Kiosk' /etc/default/grub; then
+    echo 'case "$0" in *grub-mkconfig) GRUB_DISTRIBUTOR="Ferrum Linux Kiosk" ;; esac' >> /etc/default/grub
+  fi
   update-grub || true
+fi
+printf 'Ferrum Linux Kiosk \\n \\l\n\n' > /etc/issue
+# Only for the time of the installation
+rm -f /etc/apt/apt.conf.d/00flk-installer
+if [[ "${FROM_INSTALLER}" -eq 1 && -d /sys/firmware/efi ]]; then
+  name_boot_entry || echo "[FLK] Warning: the boot entry keeps its name."
 fi
 
 # 11. Enable FLK services & nightly security update timer

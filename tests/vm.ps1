@@ -10,7 +10,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('install', 'run', 'ssh')][string]$Action,
     [string]$VmDir = 'E:\Claude\FLK-VM',
-    [string]$Iso = "$PSScriptRoot\..\flk-debian13-autoinstall.iso",
+    [string]$Iso = "$PSScriptRoot\..\flk-installer.iso",
     [string]$QemuDir = "$env:ProgramFiles\qemu",
     [switch]$Offline
 )

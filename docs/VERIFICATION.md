@@ -7,7 +7,10 @@
 - [ ] **BIOS password** set
 
 ## First start
-- [ ] Unattended USB installation on an empty SSD finishes without input
+- [ ] The USB stick shows the start menu and goes on with the disk after 30 seconds
+- [ ] The question names the right disk, "Cancel" leaves it unchanged
+- [ ] After "Erase and install" the installation finishes without further input, and removing the stick restarts the device
+- [ ] A cable that is pulled out during the download only pauses the installation
 - [ ] Plymouth shows the FLK logo without scrolling text
 - [ ] Hostname is `FLK-<last 6 hex digits of the primary MAC>` (`cat /data/identity.json`)
 - [ ] `/` is a read-only overlay (`flk-ro-setup --status` reports `overlay-ro: active`)
