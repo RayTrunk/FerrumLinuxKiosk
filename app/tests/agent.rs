@@ -15,6 +15,7 @@ const CONF: &str = "ENGINE=chromium\nPLAYER_URL=https://a.example/\nMQTT_HOST=mq
 struct Device {
     dir: PathBuf,
     task: tokio::task::JoinHandle<()>,
+    end: tokio::sync::oneshot::Sender<()>,
 }
 
 impl Device {
@@ -36,6 +37,7 @@ impl Device {
         let mut device = Device {
             dir,
             task: tokio::spawn(async {}),
+            end: tokio::sync::oneshot::channel().0,
         };
         device.start(None).await;
         device
@@ -55,11 +57,19 @@ impl Device {
             proof_time: Duration::from_secs(2),
             kiosk_uid,
             admin_uid,
+            boot_id: self.read("boot"),
         };
-        self.task = tokio::spawn(async move { run(options).await.unwrap() });
+        let (end, ended) = tokio::sync::oneshot::channel();
+        self.end = end;
+        self.task = tokio::spawn(async move { run(options, async { drop(ended.await) }).await.unwrap() });
         while !self.dir.join("run/agent.sock").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+    /// Ends the agent as systemd does it.
+    async fn stop(&mut self) {
+        let _ = std::mem::replace(&mut self.end, tokio::sync::oneshot::channel().0).send(());
+        (&mut self.task).await.unwrap();
     }
     async fn ask(&self, request: Hello) -> Value {
         let stream = UnixStream::connect(self.dir.join("run/agent.sock")).await.unwrap();
@@ -360,6 +370,36 @@ async fn an_unconfirmed_resolution_returns() {
     assert_eq!(session.ask(Request::Keep(true)).await.0["ok"], true);
     assert!(d.read("flk.conf").contains("DISPLAY_ROTATION='180'"));
     assert_eq!(session.ask(Request::Keep(true)).await.0["ok"], false, "nothing is left to confirm");
+}
+
+#[tokio::test]
+async fn the_log_tells_what_happened() {
+    let mut d = Device::new("log", CONF).await;
+    let mut session = d.session().await;
+    session.settings().await;
+    let note = ToAgent::Note("The page crashed".into());
+    send(&mut session.writer, &note).await.unwrap();
+    drop(session);
+    d.session().await.settings().await;
+    tokio::time::sleep(Duration::from_millis(6500)).await;
+    let history = d.command(json!({"action": "history"})).await["detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let lines: Vec<_> = history.lines().map(|l| &l[27..]).collect();
+    assert_eq!(lines[1..], ["The page crashed", "The browser session started again"], "{history}");
+
+    // The power goes out.
+    std::fs::write(d.dir.join("boot"), "second").unwrap();
+    d.start(None).await;
+    assert!(d.read("data/state/events.log").contains("NO SHUTDOWN"));
+
+    assert_eq!(d.command(json!({"action": "reboot"})).await["ok"], true);
+    d.stop().await;
+    std::fs::write(d.dir.join("boot"), "third").unwrap();
+    d.start(None).await;
+    let history = d.read("data/state/events.log");
+    assert!(history.trim_end().ends_with(": requested by a command."), "{history}");
 }
 
 /// One request to the API of the test server.

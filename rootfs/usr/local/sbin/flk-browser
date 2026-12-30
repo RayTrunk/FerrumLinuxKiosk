@@ -148,6 +148,7 @@ check() {
   sync
   rm -f "${OWN}/trial"
   sync "${OWN}"
+  { echo "return from Chromium ${new}, which did not work" > "${RUN_DIR}/flk/restart-reason"; } 2>/dev/null || true
   systemctl reboot --no-block
 }
 

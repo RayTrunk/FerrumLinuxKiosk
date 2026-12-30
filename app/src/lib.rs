@@ -6,6 +6,7 @@ pub mod config;
 pub mod control;
 pub mod cookies;
 pub mod ctl;
+pub mod events;
 pub mod hardware;
 pub mod installer;
 pub mod link;

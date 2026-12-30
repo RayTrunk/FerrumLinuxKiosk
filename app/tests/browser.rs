@@ -65,6 +65,7 @@ impl Server {
 }
 
 struct Kiosk {
+    notes: mpsc::Receiver<String>,
     control: mpsc::Sender<Control>,
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
     profile: PathBuf,
@@ -85,6 +86,7 @@ impl Kiosk {
     fn with(name: &str, url: Option<String>, cookies: CookieBanner) -> Self {
         let board = Arc::new(Mutex::new(None));
         let shown = board.clone();
+        let (notes, noted) = mpsc::channel(8);
         let (agent, mut questions) = mpsc::channel::<(Request, oneshot::Sender<Value>)>(8);
         // Stands in for the agent. The PIN is 1234.
         tokio::spawn(async move {
@@ -137,6 +139,7 @@ impl Kiosk {
             extra_args: vec!["--headless=new".into()],
             links,
             agent,
+            notes,
             keyboard: Box::new(move |command| {
                 *shown.lock().unwrap() = match command {
                     Board::Show(field) => Some(field),
@@ -147,6 +150,7 @@ impl Kiosk {
         };
         let (control, requests) = mpsc::channel(8);
         Kiosk {
+            notes: noted,
             control,
             task: tokio::spawn(run(options, requests)),
             profile,
@@ -383,13 +387,14 @@ async fn sound_needs_no_touch_and_av1_is_hidden_everywhere() {
 #[tokio::test]
 async fn a_crashed_page_is_opened_again() {
     let server = Server::new().await;
-    let k = Kiosk::start("crash", Some(server.set("/", 200, "alive")));
+    let mut k = Kiosk::start("crash", Some(server.set("/", 200, "alive")));
     k.shows("alive").await;
     k.eval("window.old = true").await;
     let kill = format!("pkill -KILL -f 'type=renderer.*{}'", k.profile.display());
     assert!(std::process::Command::new("sh").args(["-c", &kill]).status().is_ok());
     k.until("document.body && document.body.innerText.includes('alive') && !window.old")
         .await;
+    assert_eq!(k.notes.try_recv().unwrap(), "The page crashed");
     k.quit().await;
 }
 

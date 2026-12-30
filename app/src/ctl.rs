@@ -11,7 +11,7 @@ pub const USAGE: &str = "Usage: flk ctl status
        flk ctl connect <server> <code>        for example: flk.example.com 482916, the server shows both
        flk ctl disconnect
        flk ctl <command> [value]              for example: set_volume 30, volume_up 10, mute, unmute,
-         display_on, display_off, reload, restart_browser, identify 30, set_pin 0815, update_now, screenshot picture.jpg, logs, ping, reboot";
+         display_on, display_off, reload, restart_browser, identify 30, set_pin 0815, update_now, screenshot picture.jpg, logs, history, ping, reboot";
 
 fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or(json!(text))

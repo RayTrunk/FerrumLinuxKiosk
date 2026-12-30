@@ -20,7 +20,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("session") => run_session().await,
-        Some("agent") => agent::run(agent::Options::device()).await,
+        Some("agent") => run_agent().await,
         Some("ctl") => {
             if !ctl::run(&args[1..]).await? {
                 std::process::exit(1);
@@ -45,6 +45,11 @@ async fn main() -> Result<()> {
     }
 }
 
+async fn run_agent() -> Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    agent::run(agent::Options::device(), async move { _ = terminate.recv().await }).await
+}
+
 async fn run_session() -> Result<()> {
     let conf = std::env::var("FLK_CONF").unwrap_or(CONF_PATH.into());
     let config = Config::load(Path::new(&conf));
@@ -59,6 +64,7 @@ async fn run_session() -> Result<()> {
     let (pages_out, pages) = watch::channel(State::Connecting);
     let (keys_out, keys) = mpsc::channel(8);
     let (questions_out, questions) = mpsc::channel(8);
+    let (notes_out, notes) = mpsc::channel(32);
     let (visible_out, keyboard_visible) = watch::channel(false);
     let typed = control.clone();
     let board = osk_window::start(move |key| drop(typed.try_send(Control::Key(key))));
@@ -77,6 +83,7 @@ async fn run_session() -> Result<()> {
         extra_args: vec!["--ozone-platform=wayland".into()],
         links: net::links,
         agent: questions_out,
+        notes: notes_out,
         keyboard: Box::new(move |command| {
             visible_out.send_replace(matches!(command, osk::Command::Show(_)));
             if let Ok(board) = &board {
@@ -109,6 +116,7 @@ async fn run_session() -> Result<()> {
         keys,
         questions,
         keyboard_visible,
+        notes,
         browser_version: version.split(" built").next().unwrap_or("").trim().into(),
     };
     tokio::spawn(link.run());

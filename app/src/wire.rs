@@ -92,6 +92,8 @@ pub enum ToAgent {
     },
     /// Somebody pressed a volume key.
     Key(String),
+    /// Something for the event log.
+    Note(String),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -55,6 +55,8 @@ pub struct Options {
     pub links: fn() -> Vec<Link>,
     /// Questions of the settings screen, answered by the agent.
     pub agent: mpsc::Sender<(Request, oneshot::Sender<Value>)>,
+    /// For the event log of the agent.
+    pub notes: mpsc::Sender<String>,
     pub keyboard: Box<dyn Fn(Board) + Send>,
     /// `None` when no keyboard may appear.
     pub layout: Option<OskLayout>,
@@ -173,11 +175,16 @@ pub async fn run(mut options: Options, mut control: mpsc::Receiver<Control>) -> 
         }
         match browser(&mut options, &mut control).await {
             Ok(End::Quit) => return Ok(()),
-            Ok(End::Restart(reason)) => eprintln!("[flk] Restarting the browser: {reason}"),
-            Err(error) => eprintln!("[flk] Browser failed: {error:#}"),
+            Ok(End::Restart(reason)) => note(&options, format!("Restarting the browser: {reason}")),
+            Err(error) => note(&options, format!("Browser failed: {error:#}")),
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+fn note(options: &Options, text: String) {
+    eprintln!("[flk] {text}");
+    let _ = options.notes.try_send(text);
 }
 
 /// Waits until an earlier session has closed its browser, two of them must not share a profile.
@@ -531,7 +538,7 @@ impl Session<'_> {
         while self.crashes.front().is_some_and(|at| *at + CRASH_WINDOW < now) {
             self.crashes.pop_front();
         }
-        eprintln!("[flk] The page crashed ({} in the last minutes)", self.crashes.len());
+        note(self.options, "The page crashed".into());
         if self.crashes.len() >= CRASH_LIMIT {
             return Some(End::Restart("the page keeps crashing"));
         }

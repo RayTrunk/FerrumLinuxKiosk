@@ -2,6 +2,7 @@
 //! the session next to the browser and reports the state of the device.
 use crate::config::{parse_shell, replace_file, write_shell, Engine};
 use crate::control::{Command, Core, Overrides, Source};
+use crate::events::Events;
 use crate::pin::{Check, PinLock};
 use crate::schedule::Moment;
 use crate::settings::Settings;
@@ -21,6 +22,8 @@ use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
+/// Characters of the log in one answer.
+const LOG_LENGTH: usize = 4000;
 const TICK: Duration = Duration::from_secs(1);
 /// A new version of the app or the browser has proven itself after this time.
 const PROOF_TIME: Duration = Duration::from_secs(120);
@@ -48,6 +51,8 @@ pub struct Options {
     pub kiosk_uid: u32,
     /// The user that may give commands.
     pub admin_uid: u32,
+    /// Is different after every start of the device.
+    pub boot_id: String,
 }
 
 impl Options {
@@ -66,6 +71,10 @@ impl Options {
             proof_time: PROOF_TIME,
             kiosk_uid: uid.unwrap_or(0),
             admin_uid: 0,
+            boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                .unwrap_or_default()
+                .trim()
+                .into(),
         }
     }
 }
@@ -117,9 +126,14 @@ struct Agent {
     broker: Option<mqtt::Broker>,
     events: mpsc::Sender<Event>,
     sampler: Sampler,
+    log: Events,
+    /// A session has ended since the agent started.
+    session_lost: bool,
 }
 
-pub async fn run(options: Options) -> Result<()> {
+/// Runs until `stop` is ready.
+pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<()> {
+    let mut stop = std::pin::pin!(stop);
     let (events, mut queue) = mpsc::channel(64);
     listen(&options, events.clone())?;
     let mut agent = Agent::new(options, events);
@@ -135,6 +149,10 @@ pub async fn run(options: Options) -> Result<()> {
     let mut report = tokio::time::interval(REPORT_INTERVAL);
     loop {
         tokio::select! {
+            () = &mut stop => {
+                agent.stop();
+                return Ok(());
+            }
             event = queue.recv() => if let Some(event) = event { agent.handle(event) },
             _ = tick.tick() => {
                 if agent.trial.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
@@ -142,6 +160,7 @@ pub async fn run(options: Options) -> Result<()> {
                 }
                 agent.refresh();
                 agent.prove();
+                agent.log.tick();
                 notify("WATCHDOG=1");
             }
             _ = report.tick() => agent.report(),
@@ -232,6 +251,7 @@ impl Agent {
         let mut core = Core::new(values, server.as_object().cloned().unwrap_or_default(), overrides);
         let settings = core.settings(Moment::now());
         let pin = PinLock::load(options.data.join("state/pin.json"));
+        let log = Events::start(options.data.join("state"), options.boot_id.clone(), env!("CARGO_PKG_VERSION"));
         Agent {
             options,
             core,
@@ -252,7 +272,19 @@ impl Agent {
             broker: None,
             events,
             sampler: Sampler::default(),
+            log,
+            session_lost: false,
         }
+    }
+
+    /// Scripts that restart the device leave a reason for the log.
+    fn restart_reason(&self) -> PathBuf {
+        self.options.run.join("restart-reason")
+    }
+
+    fn stop(&mut self) {
+        let reason = std::fs::read_to_string(self.restart_reason()).unwrap_or_default();
+        self.log.stop(&reason);
     }
 
     /// Passes on what is new since the last call.
@@ -353,12 +385,16 @@ impl Agent {
                 self.report();
             }
             Event::SessionStarted(id, out) => {
+                if std::mem::take(&mut self.session_lost) {
+                    self.log.note("The browser session started again");
+                }
                 self.unlocked = None;
                 self.session = Some((id, out));
                 self.send_settings();
             }
             Event::SessionEnded(id) if self.is_session(id) => {
                 self.session = None;
+                self.session_lost = true;
                 self.waiting.clear();
                 self.status.send_replace(None);
                 self.report();
@@ -374,6 +410,7 @@ impl Agent {
                     }
                 }
                 ToAgent::Key(key) => self.volume_key(&key),
+                ToAgent::Note(text) => self.log.note(&text),
                 ToAgent::Request { id, request } => {
                     let answer = self.screen(request);
                     if let Some((_, session)) = &self.session {
@@ -681,6 +718,7 @@ impl Agent {
                 Ok("app update triggered".into())
             }),
             Command::Reboot => {
+                let _ = std::fs::write(self.restart_reason(), "requested by a command");
                 tokio::spawn(async {
                     // Leaves time for the answer.
                     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -689,6 +727,7 @@ impl Agent {
                 Box::pin(std::future::ready(Ok("reboot initiated".into())))
             }
             Command::Logs => Box::pin(logs()),
+            Command::History => Box::pin(std::future::ready(Ok(self.log.latest(LOG_LENGTH)))),
             Command::SetPin(pin) => {
                 let result = self.pin.set(&pin).map(|()| "PIN set".into()).map_err(|e| format!("{e:#}"));
                 Box::pin(std::future::ready(result))
@@ -832,7 +871,7 @@ async fn logs() -> Result<String, String> {
         .await
         .map_err(|_| "journalctl does not answer")?;
     let text = String::from_utf8_lossy(&out.map_err(|e| e.to_string())?.stdout).into_owned();
-    let start = text.char_indices().rev().nth(3999).map_or(0, |(at, _)| at);
+    let start = text.char_indices().rev().nth(LOG_LENGTH - 1).map_or(0, |(at, _)| at);
     Ok(text[start..].into())
 }
 

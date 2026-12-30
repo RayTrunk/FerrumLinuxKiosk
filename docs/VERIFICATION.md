@@ -39,6 +39,7 @@
 - [ ] `flk-maintenance.timer` is active (`systemctl list-timers flk-maintenance.timer`)
 - [ ] After a manual `sudo /usr/local/sbin/flk-maintenance-update`, `/` is `ro` again
 - [ ] Hardware watchdog is active (`systemctl show -p RuntimeWatchdogUSec`)
+- [ ] After 7 days, `flk ctl history` contains only the nightly restarts: no `NO SHUTDOWN`, no `ENDED UNEXPECTEDLY` and no crashed page
 
 ## Updates of app and browser
 - [ ] `flk ctl update_now app` installs a newer release, and after two minutes `/data/flk/app/trial` is gone

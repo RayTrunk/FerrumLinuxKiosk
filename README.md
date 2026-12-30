@@ -32,7 +32,7 @@ The screens show example content.
 
 ## Status
 
-FLK is at version 0.6.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI, Secure Boot and BIOS.
+FLK is at version 0.6.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK is tested on real hardware, a PC with an Intel J4125 that was installed with an earlier ISO. The new installer of version 0.6.0 has been tested in QEMU so far, with UEFI, Secure Boot and BIOS.
 
 Not tested on real hardware yet: the screens of the USB installer, touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation.
 
@@ -187,13 +187,15 @@ sudo flk ctl identify 30    # shows device ID and IP address over the page
 sudo flk ctl screenshot /tmp/screen.jpg
 ```
 
+`sudo flk ctl history` shows the event log: every start of the device with its reason, restarts of the browser and crashed pages. `NO SHUTDOWN` means that the power went out, or that the device crashed or hung. The log is in `/data/state/events.log`, survives restarts and takes up 256 KB at most. The journal (`logs`) is only in RAM and empty after every restart.
+
 `flk ctl set` changes the same settings as the `config` topic, all other words are commands as in the `cmd` topic.
 
 ## MQTT topics
 
 - `flk/<tenant>/<device_id>/state` *(retained, LWT)*: status, IP, MAC, temperature, CPU/RAM, read-only state, display and its modes, sound, page and browser, last update
 - `flk/<tenant>/<device_id>/config` *(retained)*: `player_url`, `resolution`, `rotation`, `display_power` (`on`/`off`/`schedule`), `schedule` (`dark_start`/`dark_end`/`days`), `display_off_method` (`auto`/`signal`/`cec`/`black`), `display_ddc`, `volume`, `muted`, `audio_output` (`auto`/`hdmi`/`analog`), `local_volume_keys`, `osk` (`auto`/`on`/`off`), `osk_layout` (`en`/`de`), `language` (`en`/`de`), `cookie_banner` (`off`/`reject`/`accept`), `save_passwords`, `av1`, `engine`, and `mode` for Cog
-- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `screenshot`, `update_now`, `logs`, `ping`, `reboot`
+- `flk/<tenant>/<device_id>/cmd`: `set_volume` (`value`), `volume_up`, `volume_down` (`step`), `mute`, `unmute`, `display_on`, `display_off`, `reload`, `restart_browser`, `identify` (`seconds`), `set_pin` (`pin`), `screenshot`, `update_now`, `logs`, `history`, `ping`, `reboot`
 - `flk/<tenant>/<device_id>/cmd/ack`: acknowledgement and result
 
 Notes:

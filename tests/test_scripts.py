@@ -144,6 +144,12 @@ def test_daily_reboot_also_follows_a_failed_update(maintenance):
     assert maintenance("true") == (1, False, True)
 
 
+def test_the_agent_learns_why_the_device_restarts(maintenance, tmp_path):
+    (tmp_path / "run/flk").mkdir()
+    assert maintenance("true") == (0, True, True)
+    assert (tmp_path / "run/flk/restart-reason").read_text() == "nightly maintenance\n"
+
+
 def test_changed_packages_force_a_reboot(maintenance):
     maintenance.fake.command("unattended-upgrade", f'echo v2 > "{maintenance.status}"')
     assert maintenance("false") == (0, True, True)

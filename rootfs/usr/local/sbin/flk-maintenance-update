@@ -31,6 +31,12 @@ if [[ "${TRIGGER_UNIT:-}" == *.timer ]] && ! in_window; then
   exit 0
 fi
 
+# The agent notes the reason in its log when it ends.
+reboot() {
+  { echo "$1" > "${RUN_DIR}/flk/restart-reason"; } 2>/dev/null || true
+  systemctl reboot
+}
+
 exec 9>"${RUN_DIR}/flk-maintenance.lock"
 flock -n 9 || { echo "[flk-maintenance] Already running."; exit 0; }
 
@@ -49,7 +55,7 @@ start_app() {
 if [[ "${1:-}" == "--app" ]]; then
   update_app
   # Changed system files need a reboot.
-  if [[ -f "${FLK_CHANGED_FLAG}" ]]; then systemctl reboot; else start_app; fi
+  if [[ -f "${FLK_CHANGED_FLAG}" ]]; then reboot "update of FLK"; else start_app; fi
   exit 0
 fi
 
@@ -87,7 +93,7 @@ fi
 # The overlay must not keep running on a changed lower layer, so new packages always need a reboot.
 if [[ "${DAILY_REBOOT:-true}" == "true" || -f "${FLK_CHANGED_FLAG}" || -f "${RUN_DIR}/reboot-required" ]]; then
   echo "[flk-maintenance] Rebooting."
-  systemctl reboot
+  reboot "nightly maintenance"
 else
   start_app
 fi

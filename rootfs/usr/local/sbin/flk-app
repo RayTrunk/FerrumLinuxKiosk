@@ -25,6 +25,12 @@ TARGET="${FLK_TARGET:-}"
 
 say() { echo "[flk-app] $*" >&2; }
 
+# The agent notes the reason in its log when it ends.
+reboot() {
+  { echo "$1" > "${RUN_DIR}/flk/restart-reason"; } 2>/dev/null || true
+  systemctl reboot --no-block
+}
+
 # Replaces a file completely or not at all, also during a power cut.
 write() {
   echo "$2" > "$1.tmp"
@@ -169,7 +175,7 @@ roll_back() {
   rm -f "${APP}/trial"
   sync "${APP}"
   # The overlay must not keep running on a changed lower layer.
-  if [[ "${restored}" -eq 1 ]]; then systemctl reboot --no-block; fi
+  if [[ "${restored}" -eq 1 ]]; then reboot "return from version ${bad}, which did not work"; fi
 }
 
 # Sets VERSION and STARTS. False if no version is being tried.
@@ -195,7 +201,7 @@ start() {
   if [[ -f "${APP}/${VERSION}/applying" ]]; then
     say "Finishing the interrupted update."
     apply_system "${APP}/${VERSION}"
-    systemctl reboot --no-block
+    reboot "end of an interrupted update"
   fi
 }
 

@@ -25,6 +25,8 @@ pub struct Link {
     /// Questions of the settings screen. Without an agent they get no answer.
     pub questions: mpsc::Receiver<(Request, oneshot::Sender<Value>)>,
     pub keyboard_visible: watch::Receiver<bool>,
+    /// For the event log. They wait for the agent while it is not there.
+    pub notes: mpsc::Receiver<String>,
 }
 
 impl Link {
@@ -98,6 +100,7 @@ impl Link {
                     None => break Ok(()),
                 },
                 Some(result) = results.recv() => send(&mut writer, &result).await?,
+                Some(note) = self.notes.recv() => send(&mut writer, &ToAgent::Note(note)).await?,
                 Some(key) = self.keys.recv() => send(&mut writer, &ToAgent::Key(key)).await?,
                 Some((request, reply)) = self.questions.recv() => {
                     last_question += 1;

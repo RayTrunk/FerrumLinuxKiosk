@@ -139,7 +139,7 @@ class DeviceCommand(BaseModel):
 
     action: Literal[
         "reload", "restart_browser", "reboot", "display_on", "display_off", "set_volume", "volume_up", "volume_down",
-        "mute", "unmute", "identify", "screenshot", "set_pin", "logs", "update_now", "ping",
+        "mute", "unmute", "identify", "screenshot", "set_pin", "logs", "history", "update_now", "ping",
     ]  # fmt: skip
     value: int | None = Field(default=None, ge=0, le=100, strict=True)
     step: int | None = Field(default=None, ge=1, le=100, strict=True)
