@@ -32,13 +32,18 @@ The screens show example content.
 
 ## Status
 
-FLK is at version 0.4.0. There are no releases or ready-made ISO files yet, so you build it yourself. It runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI and BIOS.
+FLK is at version 0.5.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK runs on a test device with an Intel J4125, and the installation has been tested in QEMU with UEFI and BIOS.
 
 Not tested on real hardware yet: touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation. The new installer screens are planned, see the [plan](docs/plans/2026-12-24-chromium-rust.md).
 
 ## Installation
 
-### 1. Build the bootable auto-install ISO (on a Linux build host)
+### 1. Install from a USB stick
+Download the ISO from the [latest release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases/latest), write it to a USB stick and start the PC from it. The installation needs an internet connection and asks no questions.
+
+**The ISO wipes the first fixed disk without asking.** Removable media and the installation stick itself are skipped.
+
+To change the defaults, build the ISO yourself on Linux:
 ```bash
 # Once: https://rustup.rs and rustup target add x86_64-unknown-linux-musl
 ./app/build.sh
@@ -52,8 +57,6 @@ Before a production build:
 - Replace the placeholder `!LOCKED!` in `installer/preseed.cfg` with a real SHA-512 hash (`mkpasswd -m sha-512`).
 
 The installer uses German regional settings (locale, keyboard, time zone Europe/Berlin). Change them in `installer/preseed.cfg` if needed.
-
-The ISO wipes the first fixed disk without asking. Removable media and the installation stick itself are skipped.
 
 ### 2. Or install directly on an existing minimal Debian 13
 ```bash

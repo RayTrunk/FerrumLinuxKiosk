@@ -222,7 +222,7 @@ footer p { max-width: 46em; }
 cd FerrumLinuxKiosk
 ./app/build.sh
 sudo ./installer/install.sh</code></pre>
-      <p>Building needs Rust with the target <code>x86_64-unknown-linux-musl</code>. You can also build an ISO that installs everything from a USB stick, see the <a href="https://github.com/RayTrunk/FerrumLinuxKiosk#installation">README</a>.</p>
+      <p>Building needs Rust with the target <code>x86_64-unknown-linux-musl</code>. Or download the ISO from the <a href="https://github.com/RayTrunk/FerrumLinuxKiosk/releases/latest">latest release</a>, write it to a USB stick and start the PC from it. It needs an internet connection.</p>
       <p class="warn">The ISO erases the first fixed disk of the PC without asking.</p>
     </div>
     <div>
@@ -240,7 +240,7 @@ docker compose up -d --build</code></pre>
   <div class="state">
     <h3>Where the project stands</h3>
     <div>
-      <p>Version 0.4.0 runs on a test device with an Intel J4125. There are no releases or ready-made ISO files yet. 4 GB of RAM is recommended.</p>
+      <p>Version 0.5.0 runs on a test device with an Intel J4125. 4 GB of RAM is recommended.</p>
       <p>Touchscreens, switching a TV through CEC and several days of continuous operation have not been tested on real hardware. If you try one of them, please <a href="https://github.com/RayTrunk/FerrumLinuxKiosk/issues">open an issue</a> and say how it went.</p>
     </div>
   </div>
