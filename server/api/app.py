@@ -24,7 +24,7 @@ from broker import ADMIN, SERVER_NAME, TENANT, Broker, hash_password
 from pairing import Pairing, Refused
 from store import SESSION_SECONDS, Store
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 # The port under which devices reach the broker.
 MQTT_PORT = int(os.getenv("FLK_MQTT_PORT", "8883"))
 # Optional, for other programs that use the API.
