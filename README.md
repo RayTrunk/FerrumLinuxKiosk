@@ -32,7 +32,7 @@ The screens show example content.
 
 ## Status
 
-FLK is at version 0.6.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK is tested on real hardware, a PC with an Intel J4125 that was installed with an earlier ISO. The new installer of version 0.6.0 has been tested in QEMU so far, with UEFI, Secure Boot and BIOS.
+FLK is at version 0.7.0. Every [release](https://github.com/RayTrunk/FerrumLinuxKiosk/releases) contains an ISO for a USB stick. FLK is tested on real hardware, a PC with an Intel J4125 that was installed with an earlier ISO. The new installer of version 0.6.0 has been tested in QEMU so far, with UEFI, Secure Boot and BIOS.
 
 Not tested on real hardware yet: the screens of the USB installer, touchscreens, switching a TV through CEC, monitors with DDC/CI, and several days of continuous operation.
 
